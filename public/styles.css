@@ -732,6 +732,17 @@ canvas {
 }
 
 .secrets-output.kubectl-output::-webkit-scrollbar,
+.services-output a.svc-external-ip {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.services-output a.svc-external-ip:hover {
+  color: #8bbcff;
+}
+
 .services-output.kubectl-output::-webkit-scrollbar {
   width: 8px;
   height: 8px;

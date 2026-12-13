@@ -21,6 +21,7 @@ const els = {
   nsList: $("provision-ns-list"),
   nsStatus: $("provision-ns-status"),
   version: $("provision-version"),
+  versionStatus: $("provision-version-status"),
   masterKey: $("provision-master-key"),
   masterGen: $("provision-master-gen"),
   masterName: $("provision-master-name"),
@@ -156,7 +157,9 @@ function syncForm() {
   // An existing dedicated PostgreSQL keeps its password in Secret postgresql-credentials: the server can reuse it.
   const canReuseDbPassword = Boolean(target && target.postgresStatefulSetExists && target.postgresSecretExists);
   // The existing release runs on a dedicated PostgreSQL; "built-in" would make Helm fail on upgrade.
-  const dbSwitchBlocked = Boolean(target && !dedicated && target.release && target.releaseDatabase === "dedicated");
+  // An existing release keeps the database type it runs on: the dropdown is locked to it.
+  const lockedDb = target && target.release && target.releaseDatabase ? target.releaseDatabase : null;
+  const dbSwitchBlocked = Boolean(lockedDb && els.dbMode.value !== lockedDb);
   const pwLen = els.dbPassword.value.length;
   const dbOk =
     !dbSwitchBlocked &&
@@ -188,13 +191,17 @@ function syncForm() {
   } else if (!dedicated) {
     setText(els.dbStatus, "");
   }
+  const lockedName = lockedDb === "dedicated" ? "a dedicated PostgreSQL" : "the chart's built-in PostgreSQL";
   els.dbHint.textContent = dbSwitchBlocked
-    ? `The existing Helm release uses a dedicated PostgreSQL ("${target.postgresName}"). Select "Dedicated" — switching it to the built-in database is not supported (Helm fails on upgrade).`
-    : dedicated
+    ? `The existing Artifactory release uses ${lockedName}; its database type cannot be changed.`
+    : lockedDb
+      ? `This namespace already runs Artifactory with ${lockedName}, so the database type is locked. Provision into another namespace to use a different one.`
+      : dedicated
       ? "A separate PostgreSQL StatefulSet is created and verified first; Artifactory's built-in database is disabled."
       : "The chart's own PostgreSQL subchart is used; its version is pinned by the chart.";
   els.dbHint.classList.toggle("err-text", dbSwitchBlocked);
   els.dbHint.classList.toggle("muted", !dbSwitchBlocked);
+  els.dbMode.disabled = running || Boolean(lockedDb);
   els.dbPassword.placeholder = canReuseDbPassword ? "blank = reuse stored password" : "8+ characters";
   for (const el of [els.pullSecret, els.regSame, els.regUser, els.regPass]) el.disabled = running;
   els.regTest.disabled = running || !(registryCreds().username && registryCreds().password);
@@ -227,6 +234,9 @@ function updateReleaseStatus() {
       `Helm release "${target.releaseName}" already exists in this namespace (status: ${target.release.status}) — it will be upgraded.` +
         (els.dbMode.value === "dedicated" && target.releaseDatabase !== "dedicated"
           ? " Warning: switching an existing release to a dedicated database does not migrate its data."
+          : "") +
+        (els.dbMode.value === "builtin" && target.builtinPostgresImageTag
+          ? ` The built-in PostgreSQL keeps its current image tag (${target.builtinPostgresImageTag}); databaseUpgradeReady: true is set as the chart requires for upgrades.`
           : ""),
       "warn-text"
     );
@@ -235,8 +245,26 @@ function updateReleaseStatus() {
   }
 }
 
-/** True once the user changed the database type by hand for the current namespace (stop auto-selecting). */
-let dbModeTouched = false;
+/** True once the user typed in the version field themselves (never overwrite their input). */
+let versionTouched = false;
+/** True while the field holds a value we filled in from the cluster. */
+let versionAutoFilled = false;
+
+/** Pre-fill the version from the running Artifactory (when re-provisioning) and explain what is running. */
+function applyDetectedVersion() {
+  const detected = target?.release && VERSION_RE.test(target.artifactoryVersion || "") ? target.artifactoryVersion : null;
+  if (detected && !versionTouched) {
+    els.version.value = detected;
+    versionAutoFilled = true;
+  } else if (!detected && versionAutoFilled && !versionTouched) {
+    els.version.value = ""; // moved to a namespace with nothing running: drop the stale auto-filled value
+    versionAutoFilled = false;
+  }
+  const typed = els.version.value.trim();
+  if (!detected) setText(els.versionStatus, "");
+  else if (typed === detected) setText(els.versionStatus, `Running version ${detected}, detected from the cluster.`, "ok-text");
+  else setText(els.versionStatus, `Running version is ${detected} — provisioning will change it${typed ? ` to ${typed}` : ""}.`, "warn-text");
+}
 
 function renderTarget() {
   if (!target) {
@@ -245,14 +273,17 @@ function renderTarget() {
     setText(els.releaseStatus, "");
     els.masterKey.placeholder = "hex string, 32 / 48 / 64 chars";
     els.joinKey.placeholder = "hex string, 32 / 48 / 64 chars";
+    setText(els.versionStatus, "");
     syncForm();
     return;
   }
 
-  // Re-provisioning an existing release: default to the database type it already runs on.
-  if (target.release && target.releaseDatabase && !dbModeTouched && els.dbMode.value !== target.releaseDatabase) {
+  // Re-provisioning an existing release: the database type is fixed to the one it already runs on.
+  if (target.release && target.releaseDatabase && els.dbMode.value !== target.releaseDatabase) {
     els.dbMode.value = target.releaseDatabase;
   }
+
+  applyDetectedVersion();
 
   els.masterName.textContent = `(${target.masterKeySecretName})`;
   els.joinName.textContent = `(${target.joinKeySecretName})`;
@@ -629,15 +660,18 @@ document.addEventListener("keydown", (e) => {
 });
 
 els.ns?.addEventListener("input", () => {
-  dbModeTouched = false; // a different namespace: go back to following the release's own database type
+  // An emptied version field means "no opinion": let the next namespace fill it in again.
+  if (!els.version.value.trim()) versionTouched = false;
   schedulePreflight();
 });
-els.version?.addEventListener("input", syncForm);
-els.tlsMode?.addEventListener("change", syncForm);
-els.dbMode?.addEventListener("change", () => {
-  dbModeTouched = true;
+els.version?.addEventListener("input", () => {
+  versionTouched = true;
+  versionAutoFilled = false;
+  applyDetectedVersion(); // refresh the hint only; typed input is never overwritten
   syncForm();
 });
+els.tlsMode?.addEventListener("change", syncForm);
+els.dbMode?.addEventListener("change", syncForm);
 els.dbVersion?.addEventListener("input", syncForm);
 els.dbStorage?.addEventListener("input", syncForm);
 els.dbPassword?.addEventListener("input", syncForm);

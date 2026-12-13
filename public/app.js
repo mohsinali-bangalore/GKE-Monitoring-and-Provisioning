@@ -1047,6 +1047,54 @@ function renderSecretsOutput(output, updatedAt) {
   renderKubectlSnapshotOutput("secrets-output", "secrets-meta", output, updatedAt);
 }
 
+const IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
+/** Services whose External IP is linked to the Artifactory login page (nginx front end or Artifactory itself). */
+const ARTIFACTORY_SVC_RE = /nginx|artifactory/i;
+
+/**
+ * Split `kubectl get svc` text into DOM nodes: identical text, but the EXTERNAL-IP of Artifactory/nginx services
+ * becomes a link to http://<ip>/ui/login (new tab). Column alignment is untouched because only the IP's own
+ * characters are wrapped.
+ * @param {string} text
+ * @returns {DocumentFragment}
+ */
+function linkifyServicesOutput(text) {
+  const frag = document.createDocumentFragment();
+  const lines = text.split("\n");
+  const header = lines[0] || "";
+  const start = header.indexOf("EXTERNAL-IP");
+  const portsCol = header.indexOf("PORT(S)");
+  const end = portsCol > start ? portsCol : -1;
+
+  lines.forEach((line, i) => {
+    if (i > 0) frag.append("\n");
+    const name = line.trim().split(/\s+/)[0] || "";
+    if (i === 0 || start < 0 || !ARTIFACTORY_SVC_RE.test(name)) {
+      frag.append(line);
+      return;
+    }
+    const fieldEnd = end > start ? end : line.length;
+    const field = line.slice(start, fieldEnd);
+    let last = 0;
+    frag.append(line.slice(0, start));
+    for (const m of field.matchAll(IPV4_RE)) {
+      frag.append(field.slice(last, m.index));
+      const a = document.createElement("a");
+      a.href = `http://${m[0]}/ui/login`;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.className = "svc-external-ip";
+      a.title = `Open http://${m[0]}/ui/login in a new tab`;
+      a.textContent = m[0];
+      frag.append(a);
+      last = m.index + m[0].length;
+    }
+    frag.append(field.slice(last));
+    frag.append(line.slice(fieldEnd));
+  });
+  return frag;
+}
+
 function renderServicesOutput(output, updatedAt) {
   servicesOutputForCopy = renderKubectlSnapshotOutput(
     "services-output",
@@ -1054,6 +1102,9 @@ function renderServicesOutput(output, updatedAt) {
     output,
     updatedAt
   );
+  // Real output only (not the "No snapshot…"/"(empty)" placeholders): make External IPs clickable.
+  const pre = document.getElementById("services-output");
+  if (pre && servicesOutputForCopy) pre.replaceChildren(linkifyServicesOutput(servicesOutputForCopy));
 }
 
 function renderPodTable(pods, updatedAt) {

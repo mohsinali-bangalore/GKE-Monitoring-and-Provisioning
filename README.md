@@ -131,7 +131,7 @@ Click the **expand** icon on any panel for a larger view. Node chart legends sho
 ### Secrets & services
 
 - **Secrets**: Raw output of `kubectl get secrets -n <ns>` beside the phase chart.
-- **Services**: Full-width, **selectable** text (drag to copy) plus **Copy all** for the whole block.
+- **Services**: Full-width, **selectable** text (drag to copy) plus **Copy all** for the whole block. The **EXTERNAL-IP** of Artifactory/nginx services (name contains `artifactory` or `nginx`) is a link that opens `http://<external-ip>/ui/login` in a new tab; the text itself is unchanged, so selecting and copying still work.
 
 ### Pod table
 
@@ -158,13 +158,13 @@ Click **Provision Artifactory…** in the controls card. The dialog asks for:
 | Field | Notes |
 |-------|-------|
 | **Namespace** | Created if missing; reused if it exists (`kube-*` is refused) |
-| **Artifactory version** | e.g. `7.98.9` → `artifactory.image.tag` (and `nginx.image.tag`) |
+| **Artifactory version** | e.g. `7.98.9` → `artifactory.image.tag` (and `nginx.image.tag`). When the namespace already runs Artifactory, the field is pre-filled with the running version (read from the `artifactory` StatefulSet's image tag); anything you type is never overwritten, and the hint shows the difference |
 | **Master key** / **Join key** | Hex string of 32, 48 or 64 chars (**Generate** = `openssl rand -hex 32` equivalent). Only needed if the secret does not already exist |
 | **Helm chart source** | **A configured Helm repo** (dropdown from `helm repo list`; `auth-jfrog` is preselected when present) or **username + password / identity token** for `https://charts.jfrog.io` |
 | **Image pull secret** | Name (default `auth-releases`). If it already exists in the namespace it is reused untouched; otherwise enter a registry username & password (or tick "same as chart repository") and it is created as a `kubernetes.io/dockerconfigjson` secret for `releases-authenticated-docker.jfrog.io` (same result as `kubectl create secret docker-registry`) |
 | **Registry login check** | Before anything is changed, the credentials (the ones you entered, or those stored in an existing pull secret) are verified against the registry using the same token flow the kubelet uses. A `401`/`403` stops the provision with a clear message instead of leaving pods in `ImagePullBackOff`; if the registry can't be reached from this server it only logs a warning. The **Test login** button runs the same check on demand |
 | **Custom values.yaml** *(optional)* | Upload a file or paste YAML. Merged on top of the registry/pull-secret values; the dialog's own settings (version, key secrets, TLS) win on conflict. It is rendered with `helm template` first (a bad file fails before anything is created), kept only in a temp file, and never logged. **When the namespace already has a Helm release**, the file may only *add* keys: any key path (exact, e.g. `mc.enabled` or `nginx.service.annotations`) that the deployed release already sets — including the values this app applied itself — fails the provision before anything is changed. Only key paths are reported, never values |
-| **PostgreSQL database** | **Built-in** (default): the Artifactory chart's own PostgreSQL. **Dedicated**: a separate PostgreSQL deployed and verified *before* Artifactory — choose the **version** (13–17, e.g. `16` or `16.4`), **storage size** (default `50Gi`) and the password for the `artifactory` user (**Generate** available) |
+| **PostgreSQL database** | **Built-in** (default): the Artifactory chart's own PostgreSQL. **If the namespace already has a release, the database type is locked to the one it runs on** (built-in ↔ dedicated switching is refused in the dialog and by the server). When the release already exists, the app reads the running PostgreSQL image tag from the `artifactory-postgresql` StatefulSet and sends `postgresql.image.tag: <that tag>` plus `databaseUpgradeReady: true` — the chart refuses built-in-database upgrades without both (and the pin stops an upgrade from silently moving your data to a newer PostgreSQL). **Dedicated**: a separate PostgreSQL deployed and verified *before* Artifactory — choose the **version** (13–17, e.g. `16` or `16.4`), **storage size** (default `50Gi`) and the password for the `artifactory` user (**Generate** available) |
 | **TLS (nginx)** | Self-signed (dev/test, default), HTTP only, or an existing `kubernetes.io/tls` secret. The current chart refuses to install without one of these |
 
 On **Provision** the server runs, in order, and shows live progress:

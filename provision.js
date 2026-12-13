@@ -132,6 +132,22 @@ async function listHelmRepos() {
 }
 
 /**
+ * Tag of a container image from `name<TAB>image` lines (prefers the container named `preferred`, default "postgresql").
+ * Returns null for digest-only images or when nothing usable is found.
+ */
+export function imageTagFromStatefulSetOutput(out, preferred = "postgresql") {
+  const rows = String(out || "")
+    .split("\n")
+    .map((l) => l.split("\t"))
+    .filter((c) => c.length >= 2 && c[1].trim());
+  const image = (rows.find((c) => c[0] === preferred) || rows[0])?.[1]?.trim();
+  if (!image) return null;
+  const withoutDigest = image.replace(/@sha256:[0-9a-f]+$/i, "");
+  const m = /:([^:/@]+)$/.exec(withoutDigest);
+  return m ? m[1] : null;
+}
+
+/**
  * One `kubectl get` for everything we care about in the namespace (names/kinds/types only — no secret data):
  * Secret + StatefulSet + Service. Returns null when the combined call fails (e.g. RBAC on `list`), so the caller
  * can fall back to individual `get`s.
@@ -207,6 +223,10 @@ async function inspectTarget(ns, pullSecretName = DEFAULT_PULL_SECRET) {
     postgresSecretExists: false,
     /** Which database the existing Helm release uses: "dedicated" | "builtin" | null (no release / can't tell). */
     releaseDatabase: null,
+    /** Image tag the existing built-in PostgreSQL StatefulSet runs (kept on upgrades), or null. */
+    builtinPostgresImageTag: null,
+    /** Version (image tag) of the running Artifactory container, from the Artifactory StatefulSet; null if none. */
+    artifactoryVersion: null,
     masterKeySecretName: MASTER_KEY_SECRET,
     joinKeySecretName: JOIN_KEY_SECRET,
     releaseName: RELEASE_NAME,
@@ -240,9 +260,19 @@ async function inspectTarget(ns, pullSecretName = DEFAULT_PULL_SECRET) {
     exec("kubectl", ["get", "secret", pullSecretName, "-n", ns, "-o", "jsonpath={.data.\\.dockerconfigjson}"]),
     // existing Helm release
     helmReleaseFromLabels(ns),
+    // image of the chart's built-in PostgreSQL (needed to pin its tag when upgrading; quietly empty if absent)
+    exec("kubectl", [
+      "get", "statefulset", BUILTIN_PG_NAME, "-n", ns, "-o",
+      'jsonpath={range .spec.template.spec.containers[*]}{.name}{"\\t"}{.image}{"\\n"}{end}',
+    ]),
+    // image of the running Artifactory container (pre-fills the version field when re-provisioning)
+    exec("kubectl", [
+      "get", "statefulset", RELEASE_NAME, "-n", ns, "-o",
+      'jsonpath={range .spec.template.spec.containers[*]}{.name}{"\\t"}{.image}{"\\n"}{end}',
+    ]),
   ].map((p) => p.catch(fail));
 
-  const [, , , listing, pullData, release] = await Promise.all(tasks);
+  const [, , , listing, pullData, release, pgImage, rtImage] = await Promise.all(tasks);
 
   if (info.namespaceExists) {
     let res = listing;
@@ -296,6 +326,8 @@ async function inspectTarget(ns, pullSecretName = DEFAULT_PULL_SECRET) {
     }
 
     info.release = release || null;
+    info.builtinPostgresImageTag = imageTagFromStatefulSetOutput(pgImage?.code === 0 ? pgImage.out : "");
+    info.artifactoryVersion = imageTagFromStatefulSetOutput(rtImage?.code === 0 ? rtImage.out : "", "artifactory");
 
     // Which database does the existing release use? (decides what a re-provision may do; see POST handler)
     const builtinPg = Boolean(has("StatefulSet", BUILTIN_PG_NAME) || has("Secret", BUILTIN_PG_NAME));
@@ -381,6 +413,12 @@ export function baseValuesYaml(job, dbPassword = "") {
     if (selfSigned) lines.push("  generateSelfSignedCert: true");
   }
   if (job.database.mode === "dedicated") lines.push(...dedicatedDbValuesLines(dbPassword));
+  // Upgrading a release that uses the chart's own PostgreSQL: the chart refuses unless the PostgreSQL image tag is
+  // retained (so an upgrade can't silently move the data directory to a newer PostgreSQL) and the upgrade is confirmed.
+  if (job.database.mode === "builtin" && job.builtinUpgrade) {
+    lines.push("databaseUpgradeReady: true");
+    if (job.builtinUpgrade.tag) lines.push("postgresql:", "  image:", `    tag: ${JSON.stringify(job.builtinUpgrade.tag)}`);
+  }
   lines.push("");
   return lines.join("\n");
 }
@@ -579,6 +617,8 @@ async function runJob(
       valuesFile = path.join(tmpDir, "custom-values.yaml");
       await fs.writeFile(valuesFile, customValues, { mode: 0o600 });
       log(`Using custom values file "${job.customValues.name}" (${job.customValues.lines} lines, ${job.customValues.bytes} bytes; content not logged).`);
+      // NOTE: no --is-upgrade here — `helm template` cannot `lookup` the existing PostgreSQL secret, so the bundled
+      // PostgreSQL subchart would reject every upgrade during validation.
       const tplArgs = ["template", RELEASE_NAME, chartRef, "--namespace", ns, ...helmValueArgs(job, valuesFile)];
       log(`$ helm template ${RELEASE_NAME} ${chartRef} -n ${ns} -f - -f <custom values> …`);
       const t = await exec("helm", tplArgs, { timeoutMs: HELM_TIMEOUT_MS, env: helmEnv, input: baseValuesYaml(job, dbPassword) });
@@ -636,6 +676,14 @@ async function runJob(
       } else {
         throw new Error(msg(r));
       }
+    }
+
+    if (job.builtinUpgrade) {
+      log(
+        job.builtinUpgrade.tag
+          ? `Upgrading with the built-in PostgreSQL: keeping its current image tag (${job.builtinUpgrade.tag}) and setting databaseUpgradeReady: true, as the chart requires.`
+          : `WARNING: could not read the running built-in PostgreSQL image tag (StatefulSet ${BUILTIN_PG_NAME} not found); setting databaseUpgradeReady: true without pinning the tag.`
+      );
     }
 
     // 5. Dedicated PostgreSQL (created and verified BEFORE Artifactory is installed)
@@ -1047,14 +1095,29 @@ export function registerProvisionRoutes(app) {
       });
     }
 
-    // Re-provisioning a release that uses a dedicated PostgreSQL with "built-in" would enable the chart's PostgreSQL
-    // subchart on an upgrade, which Helm refuses ("PASSWORDS ERROR: You must provide your current passwords").
-    if (database.mode === "builtin" && target.releaseDatabase === "dedicated") {
+    // The database type of an existing release can't be changed by re-provisioning:
+    //  - dedicated -> built-in: Helm enables the chart's PostgreSQL subchart on an upgrade and fails
+    //    ("PASSWORDS ERROR: You must provide your current passwords");
+    //  - built-in -> dedicated: Artifactory would be pointed at a new, empty database (existing data is not migrated)
+    //    while the old built-in PostgreSQL and its volume are left behind.
+    if (target.release && target.releaseDatabase && database.mode !== target.releaseDatabase) {
+      const have =
+        target.releaseDatabase === "dedicated"
+          ? `a dedicated PostgreSQL ("${POSTGRES_NAME}")`
+          : `the chart's built-in PostgreSQL ("${BUILTIN_PG_NAME}")`;
+      const want = database.mode === "dedicated" ? "a dedicated PostgreSQL" : "the built-in database";
       return res.status(409).json({
         error:
-          `The Helm release in ${ns} uses a dedicated PostgreSQL ("${POSTGRES_NAME}"). Select "Dedicated PostgreSQL" ` +
-          "when re-provisioning it — switching it to the chart's built-in database is not supported (Helm would fail).",
+          `The Artifactory release in ${ns} already runs with ${have}. Switching it to ${want} is not allowed ` +
+          `(it would break or lose the running service's data). Select "${target.releaseDatabase === "dedicated" ? "Dedicated" : "Built-in"}" ` +
+          "or provision into another namespace.",
       });
+    }
+
+    // Built-in database on an existing release: keep the running PostgreSQL version and confirm the upgrade.
+    let builtinUpgrade = null;
+    if (database.mode === "builtin" && target.release) {
+      builtinUpgrade = { tag: target.builtinPostgresImageTag || null };
     }
 
     let dbNote = "";
@@ -1157,6 +1220,7 @@ export function registerProvisionRoutes(app) {
     }
 
     const job = newJob(ns, version, tls, chart, { name: pullSecretName }, customValuesMeta, internalLb, database);
+    job.builtinUpgrade = builtinUpgrade;
     // Fire and forget; the client polls /api/provision/jobs/:id.
     runJob(job, target, {
       masterKey: target.masterKeySecretExists ? "" : masterKey,
