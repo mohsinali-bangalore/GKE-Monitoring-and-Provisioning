@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>GKE — kubectl top monitor</title>
+    <title>GKE Monitoring &amp; Provisioning</title>
     <script>
       /* Apply the saved theme before first paint (avoids a dark→light flash). Default: dark. */
       try {
@@ -15,21 +15,18 @@
     </script>
     <link rel="stylesheet" href="/styles.css" />
     <script src="/theme.js" type="module" defer></script>
+    <script src="/status-toggle.js" type="module" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js" defer></script>
     <script src="/app.js" type="module" defer></script>
     <script src="/provision.js" type="module" defer></script>
     <script src="/xray.js" type="module" defer></script>
+    <script src="/provision-services.js" type="module" defer></script>
+    <script src="/panel-collapse.js" type="module" defer></script>
   </head>
   <body>
     <header class="header">
       <div>
-        <h1>kubectl top — live charts</h1>
-        <p class="sub">
-          Snapshots from <code>kubectl top nodes</code>, <code>kubectl top pods -n &lt;ns&gt;</code>, and
-          <code>kubectl get pods -n &lt;ns&gt;</code> (JSON), and
-          <code>kubectl get secrets -n &lt;ns&gt;</code>, and
-          <code>kubectl get svc -n &lt;ns&gt;</code>. History is kept in this server’s memory while it runs.
-        </p>
+        <h1>GKE Monitoring &amp; Provisioning</h1>
       </div>
       <div class="header-actions">
         <button
@@ -50,7 +47,20 @@
             <path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.9 1.9M16.8 16.8l1.9 1.9M18.7 5.3l-1.9 1.9M7.2 16.8l-1.9 1.9" />
           </svg>
         </button>
-        <div class="status" id="status" aria-live="polite">Starting…</div>
+        <div class="status-wrap">
+          <button
+            type="button"
+            id="status-toggle"
+            class="status-toggle"
+            aria-expanded="false"
+            aria-controls="status"
+            aria-label="Show polling status"
+            title="Polling status"
+          >
+            <span class="status-dot" aria-hidden="true"></span>
+          </button>
+          <div class="status" id="status" role="status" aria-live="polite" hidden>Starting…</div>
+        </div>
       </div>
     </header>
 
@@ -89,8 +99,7 @@
       </div>
       <div class="row range-row provision-row">
         <span class="label">Provision</span>
-        <button type="button" id="provision-open-btn" class="provision-open-btn">Provision Artifactory…</button>
-        <button type="button" id="xray-open-btn" class="provision-open-btn">Provision Xray…</button>
+        <button type="button" id="provision-services-btn" class="provision-open-btn" aria-haspopup="dialog">Provision JFrog Services…</button>
         <span class="hint">Install JFrog Artifactory with Helm (creates the namespace and key secrets), then add Xray to a namespace with a running Artifactory</span>
       </div>
     </section>
@@ -146,35 +155,6 @@
         </div>
         <div id="panel-body-pods-mem" class="panel-body">
           <canvas id="chart-pods-mem" height="120"></canvas>
-        </div>
-      </article>
-      <article class="card chart-card zoomable-card" data-panel="pods-phase">
-        <div class="panel-head">
-          <h2>Pods — phase counts (<code>kubectl get pods</code>) + total restarts</h2>
-          <button type="button" class="panel-enlarge" title="Enlarge" aria-label="Enlarge chart">
-            <svg class="icon-enlarge" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-            </svg>
-          </button>
-        </div>
-        <div id="panel-body-pods-phase" class="panel-body">
-          <canvas id="chart-get-pods" height="140"></canvas>
-        </div>
-      </article>
-      <article class="card secrets-card zoomable-card" data-panel="secrets">
-        <div class="panel-head secrets-panel-head">
-          <div class="panel-head-main">
-            <h2>Secrets (<code>kubectl get secrets</code>)</h2>
-            <p class="secrets-meta muted" id="secrets-meta"></p>
-          </div>
-          <button type="button" class="panel-enlarge" title="Enlarge" aria-label="Enlarge secrets output">
-            <svg class="icon-enlarge" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-            </svg>
-          </button>
-        </div>
-        <div id="panel-body-secrets" class="panel-body">
-          <pre id="secrets-output" class="kubectl-output secrets-output" aria-label="kubectl get secrets output">—</pre>
         </div>
       </article>
       <article class="card services-card chart-span-full zoomable-card" data-panel="services">
@@ -354,6 +334,29 @@
         <div class="kubectl-modal-footer">
           <button type="button" id="delete-done-close-btn">Close</button>
         </div>
+      </div>
+    </div>
+
+    <div id="modal-provision-services-backdrop" class="kubectl-modal-backdrop" hidden>
+      <div class="kubectl-modal-dialog card kubectl-modal-choose" role="dialog" aria-modal="true" aria-labelledby="provision-services-title">
+        <div class="kubectl-modal-toolbar">
+          <h2 id="provision-services-title" class="kubectl-modal-title">Provision JFrog Services</h2>
+          <button type="button" class="kubectl-modal-close" id="provision-services-close-x" aria-label="Close">×</button>
+        </div>
+        <p class="muted provision-services-lead">Choose the service to provision.</p>
+        <div class="provision-choices">
+          <button type="button" id="provision-open-btn" class="provision-choice">
+            <span class="provision-choice-title">JFrog Artifactory</span>
+            <span class="provision-choice-desc">Install or upgrade Artifactory with Helm. Creates the namespace and key secrets, with a built-in or dedicated PostgreSQL.</span>
+          </button>
+          <button type="button" id="xray-open-btn" class="provision-choice">
+            <span class="provision-choice-title">JFrog Xray</span>
+            <span class="provision-choice-desc">Add Xray to a namespace that already has a running Artifactory (reuses its master and join keys).</span>
+          </button>
+        </div>
+        <p id="provision-services-note" class="kubectl-modal-error muted" hidden>
+          Provisioning is disabled on the server (PROVISION_ENABLED=false).
+        </p>
       </div>
     </div>
 

@@ -33,23 +33,16 @@ const KUBECTL_LOGS_MAX_REQUESTS_ALL = (() => {
   return 64;
 })();
 
-/** Pod phase counts + restarts from `kubectl get pods -o json` */
-const PHASE_KEYS = ["Running", "Pending", "Failed", "Succeeded", "Unknown"];
-
 /** Latest pod rows for the namespace last polled (single snapshot). */
 let latestPodsSnapshot = { namespace: "", t: /** @type {number|null} */ (null), pods: [] };
-
-/** Latest `kubectl get secrets -n <ns>` text for the active namespace. */
-let latestSecretsSnapshot = { namespace: "", t: /** @type {number|null} */ (null), output: "" };
 
 /** Latest `kubectl get svc -n <ns>` text for the active namespace. */
 let latestServicesSnapshot = { namespace: "", t: /** @type {number|null} */ (null), output: "" };
 
-/** @type {{ nodes: Array<{ t: number, rows: Record<string, { cpuMilli: number, memKi: number }> }>, podsByNs: Map<string, Array<{ t: number, rows: Record<string, { cpuMilli: number, memKi: number }> }>>, getPodsByNs: Map<string, Array<{ t: number, summary: Record<string, number> }>> }} */
+/** @type {{ nodes: Array<{ t: number, rows: Record<string, { cpuMilli: number, memKi: number }> }>, podsByNs: Map<string, Array<{ t: number, rows: Record<string, { cpuMilli: number, memKi: number }> }>> }} */
 const store = {
   nodes: [],
   podsByNs: new Map(),
-  getPodsByNs: new Map(),
 };
 
 let activeNamespace = DEFAULT_NAMESPACE;
@@ -220,34 +213,6 @@ function parseTopTable(text) {
   return rows;
 }
 
-function emptyPhaseSummary() {
-  /** @type {Record<string, number>} */
-  const s = { total: 0, restarts: 0 };
-  for (const k of PHASE_KEYS) s[k] = 0;
-  return s;
-}
-
-/** `kubectl get pods -n ns -o json` → counts by phase + total container/init restarts */
-function summarizePodsFromJson(text) {
-  const summary = emptyPhaseSummary();
-  const j = JSON.parse(text);
-  const items = Array.isArray(j.items) ? j.items : [];
-  for (const pod of items) {
-    let phase = pod?.status?.phase || "Unknown";
-    if (!PHASE_KEYS.includes(phase)) phase = "Unknown";
-    summary[phase]++;
-    summary.total++;
-    const statuses = [
-      ...(pod?.status?.containerStatuses || []),
-      ...(pod?.status?.initContainerStatuses || []),
-    ];
-    for (const c of statuses) {
-      summary.restarts += Number(c?.restartCount) || 0;
-    }
-  }
-  return summary;
-}
-
 function podRestarts(pod) {
   let n = 0;
   const statuses = [
@@ -396,20 +361,7 @@ async function pollOnce() {
   try {
     const ns = activeNamespace;
     const jsonOut = await runKubectl(["get", "pods", "-n", ns, "-o", "json"]);
-    const summary = summarizePodsFromJson(jsonOut);
-    if (!store.getPodsByNs.has(ns)) store.getPodsByNs.set(ns, []);
-    pushRing(store.getPodsByNs.get(ns), { t, summary });
     latestPodsSnapshot = { namespace: ns, t: Date.now(), pods: listPodsFromJson(jsonOut) };
-  } catch (e) {
-    lastPollError = lastPollError
-      ? `${lastPollError}; ${String(e.message || e)}`
-      : String(e.message || e);
-  }
-
-  try {
-    const ns = activeNamespace;
-    const secretsOut = await runKubectl(["get", "secrets", "-n", ns]);
-    latestSecretsSnapshot = { namespace: ns, t: Date.now(), output: secretsOut };
   } catch (e) {
     lastPollError = lastPollError
       ? `${lastPollError}; ${String(e.message || e)}`
@@ -508,36 +460,6 @@ function buildSeries(samples, mode, topN) {
   return { labels, cpu: cpuDatasets, mem: memDatasets, namesCpu, namesMem };
 }
 
-/**
- * Stacked phase counts + total restarts line (secondary axis) for Chart.js.
- */
-function buildGetPodsSeries(samples, rangeMs) {
-  const since = Date.now() - rangeMs;
-  const filtered = samples.filter((s) => s.t >= since);
-  if (!filtered.length) {
-    return { labels: [], datasets: [] };
-  }
-  const labels = filtered.map((s) => new Date(s.t).toISOString());
-  const phaseDatasets = PHASE_KEYS.map((phase) => ({
-    label: phase,
-    data: filtered.map((s) => s.summary[phase] ?? 0),
-    stack: "phase",
-    fill: true,
-    tension: 0.2,
-    spanGaps: true,
-  }));
-  const restarts = {
-    label: "Total container restarts",
-    data: filtered.map((s) => s.summary.restarts ?? 0),
-    yAxisID: "y1",
-    fill: false,
-    tension: 0.2,
-    spanGaps: true,
-    borderWidth: 2,
-  };
-  return { labels, datasets: [...phaseDatasets, restarts] };
-}
-
 const app = express();
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "public")));
@@ -620,7 +542,6 @@ app.post("/api/namespace", (req, res) => {
   }
   activeNamespace = ns;
   if (!store.podsByNs.has(ns)) store.podsByNs.set(ns, []);
-  if (!store.getPodsByNs.has(ns)) store.getPodsByNs.set(ns, []);
   res.json({ namespace: activeNamespace });
 });
 
@@ -635,12 +556,9 @@ app.get("/api/series", (req, res) => {
 
   const nodeSamples = filterSamples(store.nodes, since);
   const podSamples = filterSamples(store.podsByNs.get(ns) || [], since);
-  const getPodSamples = filterSamples(store.getPodsByNs.get(ns) || [], since);
 
   const podList = ns === latestPodsSnapshot.namespace ? latestPodsSnapshot.pods : [];
   const podListUpdatedAt = ns === latestPodsSnapshot.namespace ? latestPodsSnapshot.t : null;
-  const secretsOutput = ns === latestSecretsSnapshot.namespace ? latestSecretsSnapshot.output : "";
-  const secretsUpdatedAt = ns === latestSecretsSnapshot.namespace ? latestSecretsSnapshot.t : null;
   const servicesOutput = ns === latestServicesSnapshot.namespace ? latestServicesSnapshot.output : "";
   const servicesUpdatedAt = ns === latestServicesSnapshot.namespace ? latestServicesSnapshot.t : null;
 
@@ -649,15 +567,12 @@ app.get("/api/series", (req, res) => {
     rangeMs: range,
     nodes: buildSeries(nodeSamples, range, topN),
     pods: buildSeries(podSamples, range, topN),
-    getPods: buildGetPodsSeries(getPodSamples, range),
     podList,
     podListUpdatedAt,
-    secretsOutput,
-    secretsUpdatedAt,
     servicesOutput,
     servicesUpdatedAt,
     note:
-      "CPU/memory from periodic `kubectl top` (metrics-server). Pod phases/restarts and the table come from `kubectl get pods -o json`. Secrets and services panels show the last `kubectl get` output from poll. History exists only while this server runs.",
+      "CPU/memory from periodic `kubectl top` (metrics-server). The pod table comes from `kubectl get pods -o json`; the services panel shows the last `kubectl get svc` output from poll. History exists only while this server runs.",
   });
 });
 

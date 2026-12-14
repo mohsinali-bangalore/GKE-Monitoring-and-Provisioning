@@ -128,8 +128,8 @@ code {
 
 .header-actions {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  flex-direction: row;
+  align-items: center;
   gap: 0.5rem;
 }
 
@@ -218,15 +218,68 @@ h1 {
   line-height: 1.45;
 }
 
+/* Polling status: a small dot in the header; the full text opens on demand. */
+.status-wrap {
+  position: relative;
+}
+
+.status-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.status-toggle:hover,
+.status-toggle[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.status-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-glow);
+  border-color: var(--accent);
+}
+
+.status-dot {
+  display: block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.status-toggle.ok .status-dot {
+  background: var(--ok);
+}
+
+.status-toggle.err .status-dot {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--status-err-border);
+}
+
 .status {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 30;
+  width: max-content;
   font-size: 0.85rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: var(--status-bg);
+  background: var(--card);
+  box-shadow: 0 12px 40px var(--shadow-card);
   color: var(--muted);
-  max-width: 28rem;
+  max-width: min(28rem, calc(100vw - 2rem));
   line-height: 1.35;
+}
+
+.status[hidden] {
+  display: none;
 }
 
 .status.ok {
@@ -419,7 +472,8 @@ button[type="submit"]:hover {
   margin-top: 0.55rem;
 }
 
-.panel-enlarge {
+.panel-enlarge,
+.panel-collapse {
   flex-shrink: 0;
   width: 2.1rem;
   height: 2.1rem;
@@ -433,13 +487,33 @@ button[type="submit"]:hover {
   color: var(--muted);
 }
 
-.panel-enlarge:hover {
+.panel-enlarge:hover,
+.panel-collapse:hover {
   color: var(--text);
   border-color: var(--primary-border);
 }
 
-.panel-enlarge .icon-enlarge {
+.panel-enlarge .icon-enlarge,
+.panel-collapse .icon-chevron {
   display: block;
+}
+
+.panel-collapse .icon-chevron {
+  transition: transform 0.15s ease;
+}
+
+/* Minimized panel: header stays, content hides, and the card shrinks to its header (not stretched to the row). */
+.panel-collapsed {
+  align-self: start;
+}
+
+.panel-collapsed .panel-collapse .icon-chevron {
+  transform: rotate(-90deg);
+}
+
+.panel-collapsed > .panel-body,
+.panel-collapsed > .copy-hint {
+  display: none;
 }
 
 .pod-table-panel-head .panel-head-main {
@@ -449,41 +523,6 @@ button[type="submit"]:hover {
 
 .pod-table-panel-head .pod-table-meta {
   margin: 0.25rem 0 0;
-}
-
-.secrets-card {
-  padding: 0.85rem 1rem 1rem;
-}
-
-.secrets-panel-head .panel-head-main {
-  flex: 1;
-  min-width: 0;
-}
-
-.secrets-meta {
-  margin: 0.25rem 0 0;
-  font-size: 0.8rem;
-}
-
-.secrets-card .panel-body {
-  min-height: 0;
-  max-height: 260px;
-}
-
-.secrets-output.kubectl-output {
-  flex: none;
-  display: block;
-  width: 100%;
-  min-height: 8rem;
-  max-height: 240px;
-  overflow: auto;
-  overflow-x: auto;
-  white-space: pre;
-  word-break: normal;
-}
-
-.chart-zoom-slot .secrets-output.kubectl-output {
-  max-height: min(70vh, 560px);
 }
 
 .services-card {
@@ -885,14 +924,12 @@ canvas {
   word-break: break-word;
 }
 
-/* Dashboard kubectl panels: fixed height + vertical scroll (see .secrets-output / .services-output) */
-.secrets-output.kubectl-output,
+/* Dashboard kubectl panels: fixed height + vertical scroll (see .services-output) */
 .services-output.kubectl-output {
   scrollbar-color: var(--scroll-thumb) var(--field-bg);
   scrollbar-width: thin;
 }
 
-.secrets-output.kubectl-output::-webkit-scrollbar,
 .services-output a.svc-external-ip {
   color: var(--accent);
   text-decoration: underline;
@@ -909,7 +946,6 @@ canvas {
   height: 8px;
 }
 
-.secrets-output.kubectl-output::-webkit-scrollbar-thumb,
 .services-output.kubectl-output::-webkit-scrollbar-thumb {
   background: var(--scroll-thumb);
   border-radius: 4px;
@@ -1126,6 +1162,64 @@ canvas {
 
 .btn-delete-no:hover {
   filter: brightness(1.08);
+}
+
+/* ---- Provision JFrog Services chooser ---- */
+.kubectl-modal-choose {
+  width: min(94vw, 520px);
+}
+
+.provision-services-lead {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+}
+
+.provision-choices {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.provision-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  width: 100%;
+  padding: 0.8rem 0.95rem;
+  text-align: left;
+  border-radius: 10px;
+  background: var(--panel-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.provision-choice:hover:not(:disabled),
+.provision-choice:focus-visible {
+  border-color: var(--accent);
+  background: var(--hover-2);
+  outline: none;
+}
+
+.provision-choice:focus-visible {
+  box-shadow: 0 0 0 3px var(--focus-glow);
+}
+
+.provision-choice:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.provision-choice-title {
+  font-weight: 600;
+  font-size: 0.98rem;
+  color: var(--heading);
+}
+
+.provision-choice-desc {
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
 /* ---- Provision Artifactory dialog ---- */

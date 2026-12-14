@@ -1,4 +1,4 @@
-# GKE kubectl top — live charts
+# GKE Monitoring & Provisioning
 
 A lightweight web dashboard for **Google Kubernetes Engine (GKE)** and any cluster reachable via `kubectl`. It polls the API server on a schedule, keeps recent samples **in memory**, and renders live **CPU / memory** charts plus namespace-scoped **kubectl** views—without installing Prometheus or a metrics stack beyond what you already use for `kubectl top`.
 
@@ -12,8 +12,7 @@ A lightweight web dashboard for **Google Kubernetes Engine (GKE)** and any clust
 |------|-------------|-----|
 | **Nodes** | `kubectl top nodes` (+ allocatable % from `kubectl get nodes` when `%` columns are missing) | CPU & memory line charts |
 | **Pods** | `kubectl top pods -n <ns>` | CPU & memory line charts |
-| **Pod health** | `kubectl get pods -n <ns> -o json` | Phase stacked chart + total restarts; wide pod table |
-| **Secrets** | `kubectl get secrets -n <ns>` | Side panel (next to phase chart) |
+| **Pod list** | `kubectl get pods -n <ns> -o json` | Wide pod table |
 | **Services** | `kubectl get svc -n <ns>` | Copyable table above pod list |
 | **Namespaces** | `kubectl get namespaces` | Dropdown selector |
 | **Pod actions** | `kubectl describe`, `logs`, `delete` | Row menu (describe / logs / delete) |
@@ -124,13 +123,11 @@ Use **5s / 10s / 15s / 30s / 60s / 120s** to control how often the server runs `
 
 - **Nodes — CPU / memory**: One line per node. Tooltips show millicores or MiB and **% of allocatable** when available.
 - **Pods — CPU / memory**: Top pods in the namespace (by latest usage in the window).
-- **Pods — phase counts**: Stacked phases plus a **total restarts** line on a secondary axis.
 
-Click the **expand** icon on any panel for a larger view. Node chart legends show **truncated** names in the grid and **full** names when expanded.
+Click the **chevron** on any panel to minimize it to its header (click again to expand; the state is remembered in the browser, and data keeps updating while a panel is minimized). Click the **expand** icon on any panel for a larger view. Node chart legends show **truncated** names in the grid and **full** names when expanded.
 
-### Secrets & services
+### Services
 
-- **Secrets**: Raw output of `kubectl get secrets -n <ns>` beside the phase chart.
 - **Services**: Full-width, **selectable** text (drag to copy) plus **Copy all** for the whole block. The **EXTERNAL-IP** of Artifactory/nginx services (name contains `artifactory` or `nginx`) is a link that opens `http://<external-ip>/ui/login` in a new tab; the text itself is unchanged, so selecting and copying still work.
 
 ### Pod table
@@ -154,7 +151,7 @@ For logs:
 
 ### Provision Artifactory
 
-Click **Provision Artifactory…** in the controls card. The dialog asks for:
+Click **Provision JFrog Services…** in the controls card and choose **JFrog Artifactory**. The dialog asks for:
 
 | Field | Notes |
 |-------|-------|
@@ -244,7 +241,7 @@ Extra env vars: `PROVISION_ENABLED` (`false` disables all write endpoints), `MAS
 
 ### Provision Xray
 
-Click **Provision Xray…** (next to the Artifactory button). Xray cannot run without Artifactory, so this flow **never creates the namespace or the key secrets** — it connects Xray to an Artifactory that is already running:
+Click **Provision JFrog Services…** and choose **JFrog Xray**. Xray cannot run without Artifactory, so this flow **never creates the namespace or the key secrets** — it connects Xray to an Artifactory that is already running:
 
 1. Enter the **namespace**. The server checks (read-only, ~2 s) whether it exists and whether it has a **running Artifactory** (StatefulSet `artifactory` with at least one ready pod).
 2. If Artifactory is running, the dialog shows its **version**, its **External IP** (a link to `http://<ip>/ui/login`, opens in a new tab) and the **URL Xray will connect to** (`xray.jfrogUrl`). If the nginx service has no External IP (e.g. `ClusterIP`), Xray is pointed at the in-cluster address of that service instead (`http://<service>.<ns>.svc`) and the dialog says so; with nginx disabled it falls back to the Artifactory service's router port (`:8082`).
@@ -295,7 +292,7 @@ Extra env vars: `XRAY_RELEASE_NAME` (default `xray`), `XRAY_CHART_VERSION` (pin 
 
 ### Status bar
 
-The header shows poll health, last sample age, active namespace, and poll interval. Errors from `kubectl` appear here and in the browser console.
+The header has a small status dot (green = polling OK, red = error). Click it to show or hide the poll health, last sample age, active namespace, and poll interval; click elsewhere or press Escape to close. One-off messages (pod deleted, log export, a failed namespace switch) open it briefly on their own. Errors from `kubectl` appear here and in the browser console.
 
 ---
 
@@ -311,7 +308,7 @@ Express (server.js)
 Kubernetes API (via your kubeconfig)
 ```
 
-- **Polling loop** (`POLL_MS`): `top nodes`, `top pods`, `get pods`, `get secrets`, `get svc` for the active namespace.
+- **Polling loop** (`POLL_MS`): `top nodes`, `top pods`, `get pods`, `get svc` for the active namespace.
 - **On demand**: describe, delete, container list, log stream (SSE).
 - **Storage**: in-process arrays/maps only—no database.
 
@@ -323,7 +320,7 @@ Kubernetes API (via your kubeconfig)
 | `GET` | `/api/namespaces` | List namespace names |
 | `POST` | `/api/namespace` | Set active namespace (`{ "namespace": "…" }`) |
 | `POST` | `/api/poll-interval` | Set poll interval (`{ "pollSeconds": 15 }` or `{ "pollMs": 15000 }`) |
-| `GET` | `/api/series?namespace=&range=&top=` | Chart series + pod table + secrets/services snapshots |
+| `GET` | `/api/series?namespace=&range=&top=` | Chart series + pod table + services snapshot |
 | `GET` | `/api/pod/describe?namespace=&pod=` | Describe output |
 | `DELETE` | `/api/pod?namespace=&pod=` | Delete pod |
 | `GET` | `/api/pod/containers?namespace=&pod=` | Container names for log picker |

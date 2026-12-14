@@ -6,8 +6,6 @@ let chartNodesMem = null;
 let chartPodsCpu = null;
 /** @type {any} */
 let chartPodsMem = null;
-/** @type {any} */
-let chartGetPods = null;
 
 const paletteDark = [
   "#5b9cf5",
@@ -64,15 +62,6 @@ function chartLegendColor() {
 
 function chartGridColor() {
   return themeColor("--chart-grid", "rgba(255,255,255,0.06)");
-}
-
-function restartLineColor() {
-  return themeColor("--danger", "#f07178");
-}
-
-/** Hex color + alpha byte (e.g. "0f"); non-hex values are returned as-is. */
-function withAlpha(color, alphaHex) {
-  return /^#[0-9a-f]{6}$/i.test(color) ? `${color}${alphaHex}` : color;
 }
 
 /** ISO timestamp string from chart `data.labels[index]`, for category/time ticks. */
@@ -308,60 +297,6 @@ function ensureChart(ctx, prev, labels, datasets) {
   });
 }
 
-/** Stacked pod phases (left axis) + restarts line (right axis). */
-function ensureGetPodsChart(ctx, prev, labels, datasets) {
-  if (!datasets.length) {
-    if (prev) {
-      prev.data.labels = [];
-      prev.data.datasets = [];
-      prev.update("none");
-    }
-    return prev;
-  }
-  const phaseSets = datasets.filter((d) => d.yAxisID !== "y1");
-  const restartSet = datasets.find((d) => d.yAxisID === "y1");
-  colorize(phaseSets);
-  if (restartSet) {
-    restartSet.borderColor = restartLineColor();
-    restartSet.backgroundColor = withAlpha(restartLineColor(), "0f");
-    restartSet.pointRadius = 0;
-    restartSet.borderWidth = 2;
-    restartSet.fill = false;
-  }
-  const base = chartDefaults();
-  const options = {
-    ...base,
-    scales: {
-      ...base.scales,
-      y: {
-        ...base.scales.y,
-        stacked: true,
-        title: { display: true, text: "Pods by phase", color: chartTextColor(), font: { size: 11 } },
-      },
-      y1: {
-        position: "right",
-        stacked: false,
-        grid: { drawOnChartArea: false },
-        ticks: { color: chartTextColor() },
-        title: { display: true, text: "Restarts", color: chartTextColor(), font: { size: 11 } },
-      },
-    },
-  };
-  if (prev) {
-    prev.data.labels = labels;
-    prev.data.datasets = datasets;
-    applyLegendFocus(ctx, prev, datasets);
-    prev.update("none");
-    return prev;
-  }
-  applyLegendFocus(ctx, null, datasets);
-  return new Chart(ctx, {
-    type: "line",
-    data: { labels, datasets },
-    options,
-  });
-}
-
 /** Re-color every live chart (axes, legend, grid, series) after a light/dark switch. */
 function rethemeCharts() {
   if (typeof Chart === "undefined") return;
@@ -381,11 +316,6 @@ function rethemeCharts() {
     }
     let i = 0;
     for (const ds of chart.data.datasets) {
-      if (ds.yAxisID === "y1") {
-        ds.borderColor = restartLineColor();
-        ds.backgroundColor = withAlpha(restartLineColor(), "0f");
-        continue;
-      }
       const c = colors[i++ % colors.length];
       ds.borderColor = c;
       ds.backgroundColor = `${c}22`;
@@ -1297,10 +1227,6 @@ function renderKubectlSnapshotOutput(preId, metaId, output, updatedAt) {
   return text;
 }
 
-function renderSecretsOutput(output, updatedAt) {
-  renderKubectlSnapshotOutput("secrets-output", "secrets-meta", output, updatedAt);
-}
-
 const IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
 /** Services whose External IP is linked to the Artifactory login page (nginx front end or Artifactory itself). */
 const ARTIFACTORY_SVC_RE = /nginx|artifactory/i;
@@ -1431,7 +1357,6 @@ async function redraw() {
   const nodes = data.nodes || {};
   const { labels, cpu: nCpu, mem: nMem } = nodes;
   const { cpu: pCpu, mem: pMem } = data.pods;
-  const gp = data.getPods || { labels: [], datasets: [] };
 
   chartNodesCpu = ensureNodeChart(
     document.getElementById("chart-nodes-cpu"),
@@ -1449,13 +1374,6 @@ async function redraw() {
   );
   chartPodsCpu = ensureChart(document.getElementById("chart-pods-cpu"), chartPodsCpu, labels, pCpu);
   chartPodsMem = ensureChart(document.getElementById("chart-pods-mem"), chartPodsMem, labels, pMem);
-  chartGetPods = ensureGetPodsChart(
-    document.getElementById("chart-get-pods"),
-    chartGetPods,
-    gp.labels,
-    gp.datasets
-  );
-  renderSecretsOutput(data.secretsOutput ?? "", data.secretsUpdatedAt ?? null);
   renderServicesOutput(data.servicesOutput ?? "", data.servicesUpdatedAt ?? null);
   renderPodTable(data.podList || [], data.podListUpdatedAt ?? null);
 }
