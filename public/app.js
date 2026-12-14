@@ -9,7 +9,7 @@ let chartPodsMem = null;
 /** @type {any} */
 let chartGetPods = null;
 
-const palette = [
+const paletteDark = [
   "#5b9cf5",
   "#7fd99a",
   "#e6b84d",
@@ -23,6 +23,57 @@ const palette = [
   "#f7768e",
   "#7dcfff",
 ];
+
+/** Same hues, darker so lines stay readable on a white card. */
+const paletteLight = [
+  "#2563eb",
+  "#1f9d55",
+  "#b7791f",
+  "#8b5cf6",
+  "#d63a47",
+  "#0e9aa7",
+  "#d9730d",
+  "#4f6fd8",
+  "#5f9b1a",
+  "#7c4dce",
+  "#d6336c",
+  "#1f8fc4",
+];
+
+function isLightTheme() {
+  return document.documentElement.dataset.theme === "light";
+}
+
+function currentPalette() {
+  return isLightTheme() ? paletteLight : paletteDark;
+}
+
+/** Theme color from CSS custom properties (falls back to the dark value). */
+function themeColor(name, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+function chartTextColor() {
+  return themeColor("--muted", "#8b9bb5");
+}
+
+function chartLegendColor() {
+  return themeColor("--chart-legend", "#b8c5da");
+}
+
+function chartGridColor() {
+  return themeColor("--chart-grid", "rgba(255,255,255,0.06)");
+}
+
+function restartLineColor() {
+  return themeColor("--danger", "#f07178");
+}
+
+/** Hex color + alpha byte (e.g. "0f"); non-hex values are returned as-is. */
+function withAlpha(color, alphaHex) {
+  return /^#[0-9a-f]{6}$/i.test(color) ? `${color}${alphaHex}` : color;
+}
 
 /** ISO timestamp string from chart `data.labels[index]`, for category/time ticks. */
 function formatAxisTimeFromChart(chart, index) {
@@ -65,6 +116,39 @@ function nodeLegendText(dataset, chart) {
   return text;
 }
 
+/**
+ * Legend focus: canvas → label of the one series the user isolated by clicking its legend entry.
+ * Absent = all series visible. Remembered by label so it survives every polling refresh
+ * (each refresh builds brand-new dataset objects, which would otherwise reset Chart.js' hidden state).
+ */
+const legendFocus = new Map();
+
+/** Hide every series except the focused one (no-op when nothing is focused). */
+function applyLegendFocus(canvas, chart, datasets) {
+  let focus = legendFocus.get(canvas);
+  if (focus != null && !datasets.some((d) => d.label === focus)) {
+    // The focused series is gone (e.g. pod deleted): fall back to showing everything.
+    legendFocus.delete(canvas);
+    focus = null;
+  }
+  datasets.forEach((ds, i) => {
+    ds.hidden = focus != null && ds.label !== focus;
+    if (chart) chart.getDatasetMeta(i).hidden = null; // let ds.hidden decide
+  });
+}
+
+/** Click a legend entry → show only that series; click it again → show all. */
+function onLegendClick(_event, item, legend) {
+  const chart = legend.chart;
+  const ds = chart.data.datasets[item.datasetIndex];
+  if (!ds) return;
+  const canvas = chart.canvas;
+  if (legendFocus.get(canvas) === ds.label) legendFocus.delete(canvas);
+  else legendFocus.set(canvas, ds.label);
+  applyLegendFocus(canvas, chart, chart.data.datasets);
+  chart.update();
+}
+
 function chartDefaults() {
   return {
     responsive: true,
@@ -73,7 +157,8 @@ function chartDefaults() {
     plugins: {
       legend: {
         position: "bottom",
-        labels: { boxWidth: 10, font: { size: 10 }, color: "#b8c5da" },
+        onClick: onLegendClick,
+        labels: { boxWidth: 10, font: { size: 10 }, color: chartLegendColor() },
       },
       tooltip: {
         /** Primary axis (y) rows first, then y1; within each group, highest value first. */
@@ -94,25 +179,26 @@ function chartDefaults() {
       x: {
         ticks: {
           maxTicksLimit: 8,
-          color: "#8b9bb5",
+          color: chartTextColor(),
           /** Category scale: use `data.labels[index]`, not `ticks[index].label` (fixes "Invalid Date"). */
           callback(tickValue, index) {
             return formatAxisTimeFromChart(this.chart, index);
           },
         },
-        grid: { color: "rgba(255,255,255,0.06)" },
+        grid: { color: chartGridColor() },
       },
       y: {
-        ticks: { color: "#8b9bb5" },
-        grid: { color: "rgba(255,255,255,0.06)" },
+        ticks: { color: chartTextColor() },
+        grid: { color: chartGridColor() },
       },
     },
   };
 }
 
 function colorize(datasets) {
+  const colors = currentPalette();
   datasets.forEach((ds, i) => {
-    const c = palette[i % palette.length];
+    const c = colors[i % colors.length];
     ds.borderColor = c;
     ds.backgroundColor = `${c}22`;
     ds.tension = 0.25;
@@ -172,7 +258,7 @@ function nodeChartOptions(yAxisTitle) {
       ...base.scales,
       y: {
         ...base.scales.y,
-        title: { display: true, text: yAxisTitle, color: "#8b9bb5", font: { size: 11 } },
+        title: { display: true, text: yAxisTitle, color: chartTextColor(), font: { size: 11 } },
       },
     },
   };
@@ -192,10 +278,12 @@ function ensureNodeChart(ctx, prev, labels, datasets, yAxisTitle) {
   if (prev) {
     prev.data.labels = labels;
     prev.data.datasets = datasets;
+    applyLegendFocus(ctx, prev, datasets);
     prev.options = options;
     prev.update("none");
     return prev;
   }
+  applyLegendFocus(ctx, null, datasets);
   return new Chart(ctx, {
     type: "line",
     data: { labels, datasets },
@@ -208,9 +296,11 @@ function ensureChart(ctx, prev, labels, datasets) {
   if (prev) {
     prev.data.labels = labels;
     prev.data.datasets = datasets;
+    applyLegendFocus(ctx, prev, datasets);
     prev.update("none");
     return prev;
   }
+  applyLegendFocus(ctx, null, datasets);
   return new Chart(ctx, {
     type: "line",
     data: { labels, datasets },
@@ -232,8 +322,8 @@ function ensureGetPodsChart(ctx, prev, labels, datasets) {
   const restartSet = datasets.find((d) => d.yAxisID === "y1");
   colorize(phaseSets);
   if (restartSet) {
-    restartSet.borderColor = "#f07178";
-    restartSet.backgroundColor = "rgba(240, 113, 120, 0.06)";
+    restartSet.borderColor = restartLineColor();
+    restartSet.backgroundColor = withAlpha(restartLineColor(), "0f");
     restartSet.pointRadius = 0;
     restartSet.borderWidth = 2;
     restartSet.fill = false;
@@ -246,29 +336,65 @@ function ensureGetPodsChart(ctx, prev, labels, datasets) {
       y: {
         ...base.scales.y,
         stacked: true,
-        title: { display: true, text: "Pods by phase", color: "#8b9bb5", font: { size: 11 } },
+        title: { display: true, text: "Pods by phase", color: chartTextColor(), font: { size: 11 } },
       },
       y1: {
         position: "right",
         stacked: false,
         grid: { drawOnChartArea: false },
-        ticks: { color: "#8b9bb5" },
-        title: { display: true, text: "Restarts", color: "#8b9bb5", font: { size: 11 } },
+        ticks: { color: chartTextColor() },
+        title: { display: true, text: "Restarts", color: chartTextColor(), font: { size: 11 } },
       },
     },
   };
   if (prev) {
     prev.data.labels = labels;
     prev.data.datasets = datasets;
+    applyLegendFocus(ctx, prev, datasets);
     prev.update("none");
     return prev;
   }
+  applyLegendFocus(ctx, null, datasets);
   return new Chart(ctx, {
     type: "line",
     data: { labels, datasets },
     options,
   });
 }
+
+/** Re-color every live chart (axes, legend, grid, series) after a light/dark switch. */
+function rethemeCharts() {
+  if (typeof Chart === "undefined") return;
+  const colors = currentPalette();
+  const text = chartTextColor();
+  const legend = chartLegendColor();
+  const grid = chartGridColor();
+  for (const canvas of document.querySelectorAll("canvas")) {
+    const chart = Chart.getChart(canvas);
+    if (!chart) continue;
+    const opts = chart.options;
+    if (opts.plugins?.legend?.labels) opts.plugins.legend.labels.color = legend;
+    for (const scale of Object.values(opts.scales || {})) {
+      if (scale.ticks) scale.ticks.color = text;
+      if (scale.grid) scale.grid.color = grid;
+      if (scale.title) scale.title.color = text;
+    }
+    let i = 0;
+    for (const ds of chart.data.datasets) {
+      if (ds.yAxisID === "y1") {
+        ds.borderColor = restartLineColor();
+        ds.backgroundColor = withAlpha(restartLineColor(), "0f");
+        continue;
+      }
+      const c = colors[i++ % colors.length];
+      ds.borderColor = c;
+      ds.backgroundColor = `${c}22`;
+    }
+    chart.update("none");
+  }
+}
+
+document.addEventListener("theme:change", rethemeCharts);
 
 let currentRange = "15m";
 let currentNamespace = "default";
@@ -475,6 +601,7 @@ function showPodActionMenu(clientX, clientY, podName) {
     : "";
   menu.innerHTML = `
     <button type="button" class="pod-menu-item" role="menuitem" data-action="describe">Describe pod</button>
+    <button type="button" class="pod-menu-item" role="menuitem" data-action="containers">View containers</button>
     <button type="button" class="pod-menu-item" role="menuitem" data-action="logs">View logs</button>
     ${exportItem}
     <button type="button" class="pod-menu-item pod-menu-danger" role="menuitem" data-action="delete">Delete pod</button>
@@ -518,6 +645,123 @@ function openDescribeModal(podName) {
       err.textContent = String(e.message || e);
       err.hidden = false;
     });
+}
+
+/** @type {string | null} */
+let containersModalPod = null;
+/** Bumped on every open/close/refresh so slow, stale responses are ignored. */
+let containersFetchGen = 0;
+/** @type {ReturnType<typeof setInterval> | null} */
+let containersRefreshTimer = null;
+
+function containersCell(text, className) {
+  const td = document.createElement("td");
+  if (className) td.className = className;
+  td.textContent = text;
+  return td;
+}
+
+function renderContainersTable(rows) {
+  const body = document.getElementById("containers-body");
+  if (!body) return;
+  body.replaceChildren();
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const td = containersCell("No containers found for this pod.", "muted");
+    td.colSpan = 8;
+    tr.appendChild(td);
+    body.appendChild(tr);
+    return;
+  }
+  for (const c of rows) {
+    const tr = document.createElement("tr");
+    tr.appendChild(containersCell(c.name, "pod-name"));
+    tr.appendChild(containersCell(c.type, "container-type"));
+    tr.appendChild(containersCell(c.state, `container-state container-state-${c.stateKind}`));
+    tr.appendChild(containersCell(c.ready ? "Yes" : "No", "pod-ready"));
+    tr.appendChild(containersCell(String(c.restarts), "pod-restarts"));
+    tr.appendChild(containersCell(c.cpu ?? "—", "num"));
+    tr.appendChild(containersCell(c.memory ?? "—", "num"));
+    const img = containersCell(c.image || "—", "pod-node container-image");
+    if (c.image) img.title = c.image;
+    tr.appendChild(img);
+    body.appendChild(tr);
+  }
+}
+
+function loadContainersUsage({ initial = false } = {}) {
+  const podName = containersModalPod;
+  const note = document.getElementById("containers-note");
+  const err = document.getElementById("containers-error");
+  const meta = document.getElementById("containers-meta");
+  const cmd = document.getElementById("containers-command");
+  if (!podName || !note || !err || !meta || !cmd) return Promise.resolve();
+
+  const gen = ++containersFetchGen;
+  if (initial) {
+    cmd.textContent = `kubectl top pod ${podName} -n ${currentNamespace} --containers`;
+    meta.textContent = "Loading…";
+    document.getElementById("containers-body")?.replaceChildren();
+  }
+  const q = new URLSearchParams({ namespace: currentNamespace, pod: podName });
+  return fetch(`/api/pod/container-usage?${q}`)
+    .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+    .then(({ ok, j }) => {
+      if (gen !== containersFetchGen) return;
+      if (!ok) {
+        err.textContent = j.error || "Request failed";
+        err.hidden = false;
+        note.hidden = true;
+        meta.textContent = "";
+        if (initial) document.getElementById("containers-body")?.replaceChildren();
+        return;
+      }
+      err.hidden = true;
+      err.textContent = "";
+      cmd.textContent = j.command || cmd.textContent;
+      if (j.topError) {
+        note.textContent = `CPU/memory unavailable: ${j.topError}`;
+        note.hidden = false;
+      } else {
+        note.hidden = true;
+        note.textContent = "";
+      }
+      renderContainersTable(j.containers || []);
+      const phase = j.phase ? `Pod ${j.phase}` : "Pod";
+      meta.textContent = `${phase} · ${(j.containers || []).length} container(s) · updated ${new Date().toLocaleTimeString()}`;
+    })
+    .catch((e) => {
+      if (gen !== containersFetchGen) return;
+      err.textContent = String(e.message || e);
+      err.hidden = false;
+    });
+}
+
+function closeContainersModal() {
+  containersFetchGen += 1;
+  containersModalPod = null;
+  if (containersRefreshTimer) {
+    clearInterval(containersRefreshTimer);
+    containersRefreshTimer = null;
+  }
+  closeModalById("modal-containers-backdrop");
+}
+
+function openContainersModal(podName) {
+  const backdrop = document.getElementById("modal-containers-backdrop");
+  const title = document.getElementById("containers-modal-title");
+  const note = document.getElementById("containers-note");
+  const err = document.getElementById("containers-error");
+  if (!backdrop || !title || !note || !err) return;
+  containersModalPod = podName;
+  title.textContent = `Containers — ${podName}`;
+  note.hidden = true;
+  err.hidden = true;
+  backdrop.hidden = false;
+  loadContainersUsage({ initial: true });
+  // Keep the numbers live at the dashboard's polling rhythm while the panel is open.
+  if (containersRefreshTimer) clearInterval(containersRefreshTimer);
+  containersRefreshTimer = setInterval(() => loadContainersUsage(), Math.max(5000, currentPollMs));
 }
 
 function syncLogsFormDisabled() {
@@ -935,6 +1179,7 @@ function wirePodKubectlUi() {
     const pod = menu.dataset.pod;
     hidePodActionMenu();
     if (action === "describe") openDescribeModal(pod);
+    else if (action === "containers") openContainersModal(pod);
     else if (action === "logs") openLogsModal(pod);
     else if (action === "export-logs") openExportLogsModal(pod);
     else if (action === "delete") openDeleteConfirmModal(pod);
@@ -946,6 +1191,7 @@ function wirePodKubectlUi() {
     btn.addEventListener("click", () => {
       const which = btn.getAttribute("data-modal-close");
       if (which === "describe") closeModalById("modal-describe-backdrop");
+      if (which === "containers") closeContainersModal();
       if (which === "logs") closeLogsModal();
       if (which === "export-logs") closeModalById("modal-export-logs-backdrop");
     });
@@ -981,6 +1227,13 @@ function wirePodKubectlUi() {
     if (e.target.id === "modal-export-logs-backdrop") closeModalById("modal-export-logs-backdrop");
   });
 
+  document.getElementById("containers-refresh-btn")?.addEventListener("click", () => {
+    loadContainersUsage();
+  });
+  document.getElementById("modal-containers-backdrop")?.addEventListener("click", (e) => {
+    if (e.target.id === "modal-containers-backdrop") closeContainersModal();
+  });
+
   document.getElementById("modal-describe-backdrop")?.addEventListener("click", (e) => {
     if (e.target.id === "modal-describe-backdrop") closeModalById("modal-describe-backdrop");
   });
@@ -1011,6 +1264,7 @@ function wirePodKubectlUi() {
       closeLogsModal();
     }
     closeModalById("modal-describe-backdrop");
+    if (!document.getElementById("modal-containers-backdrop")?.hidden) closeContainersModal();
     closeModalById("modal-export-logs-backdrop");
     closeModalById("modal-delete-backdrop");
     closeModalById("modal-delete-done-backdrop");

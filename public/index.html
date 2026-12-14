@@ -4,7 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>GKE — kubectl top monitor</title>
+    <script>
+      /* Apply the saved theme before first paint (avoids a dark→light flash). Default: dark. */
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("gke-top-ui-theme") === "light" ? "light" : "dark";
+      } catch (e) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/theme.js" type="module" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js" defer></script>
     <script src="/app.js" type="module" defer></script>
     <script src="/provision.js" type="module" defer></script>
@@ -21,7 +31,27 @@
           <code>kubectl get svc -n &lt;ns&gt;</code>. History is kept in this server’s memory while it runs.
         </p>
       </div>
-      <div class="status" id="status" aria-live="polite">Starting…</div>
+      <div class="header-actions">
+        <button
+          type="button"
+          id="theme-toggle"
+          class="theme-toggle"
+          role="switch"
+          aria-checked="false"
+          aria-label="Light mode"
+          title="Switch to light mode"
+        >
+          <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+          </svg>
+          <span class="theme-track" aria-hidden="true"><span class="theme-thumb"></span></span>
+          <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.2" />
+            <path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.9 1.9M16.8 16.8l1.9 1.9M18.7 5.3l-1.9 1.9M7.2 16.8l-1.9 1.9" />
+          </svg>
+        </button>
+        <div class="status" id="status" aria-live="polite">Starting…</div>
+      </div>
     </header>
 
     <section class="controls card">
@@ -212,6 +242,44 @@
         <p id="describe-error" class="kubectl-modal-error muted" hidden></p>
         <div class="kubectl-modal-footer">
           <button type="button" data-modal-close="describe">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-containers-backdrop" class="kubectl-modal-backdrop" hidden>
+      <div class="kubectl-modal-dialog card kubectl-modal-wide" role="dialog" aria-modal="true" aria-labelledby="containers-modal-title">
+        <div class="kubectl-modal-toolbar">
+          <h2 id="containers-modal-title" class="kubectl-modal-title">Containers</h2>
+          <button type="button" class="kubectl-modal-close" data-modal-close="containers" aria-label="Close">×</button>
+        </div>
+        <p class="containers-command muted">
+          <code id="containers-command"></code>
+        </p>
+        <p id="containers-note" class="kubectl-modal-error muted" hidden></p>
+        <div class="table-wrap containers-table-wrap">
+          <table class="pod-table containers-table" aria-label="Containers in pod">
+            <thead>
+              <tr>
+                <th scope="col">Container</th>
+                <th scope="col">Type</th>
+                <th scope="col">State</th>
+                <th scope="col">Ready</th>
+                <th scope="col">Restarts</th>
+                <th scope="col" class="num">CPU</th>
+                <th scope="col" class="num">Memory</th>
+                <th scope="col">Image</th>
+              </tr>
+            </thead>
+            <tbody id="containers-body"></tbody>
+          </table>
+        </div>
+        <p id="containers-error" class="kubectl-modal-error muted" hidden></p>
+        <div class="kubectl-modal-footer containers-footer">
+          <span id="containers-meta" class="muted containers-meta"></span>
+          <span class="containers-footer-actions">
+            <button type="button" id="containers-refresh-btn">Refresh</button>
+            <button type="button" data-modal-close="containers">Close</button>
+          </span>
         </div>
       </div>
     </div>

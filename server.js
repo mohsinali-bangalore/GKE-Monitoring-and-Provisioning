@@ -4,6 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { registerProvisionRoutes } from "./provision.js";
 import { registerXrayRoutes } from "./xray.js";
+import { parseTopContainers, buildContainerRows } from "./containers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -705,6 +706,41 @@ app.get("/api/pod/containers", async (req, res) => {
     const initContainers = (spec.initContainers || []).map((c) => c.name).filter(Boolean);
     const ephemeralContainers = (spec.ephemeralContainers || []).map((c) => c.name).filter(Boolean);
     res.json({ containers, initContainers, ephemeralContainers });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+/**
+ * Per-container CPU/memory for one pod: `kubectl top pod <pod> -n <ns> --containers`,
+ * merged with the pod spec/status so containers without metrics (init, just started) still show.
+ */
+app.get("/api/pod/container-usage", async (req, res) => {
+  const ns = String(req.query.namespace || "");
+  const pod = String(req.query.pod || "");
+  if (!isValidNamespace(ns) || !isValidPodName(pod)) {
+    return res.status(400).json({ error: "Invalid namespace or pod name" });
+  }
+  const [top, spec] = await Promise.allSettled([
+    runKubectl(["top", "pod", pod, "-n", ns, "--containers"]),
+    runKubectl(["get", "pod", pod, "-n", ns, "-o", "json"]),
+  ]);
+  if (spec.status === "rejected") {
+    return res.status(500).json({ error: String(spec.reason?.message || spec.reason) });
+  }
+  try {
+    const podJson = JSON.parse(spec.value);
+    const usage = top.status === "fulfilled" ? parseTopContainers(top.value) : new Map();
+    res.json({
+      namespace: ns,
+      pod,
+      command: `kubectl top pod ${pod} -n ${ns} --containers`,
+      phase: podJson.status?.phase || null,
+      node: podJson.spec?.nodeName || null,
+      containers: buildContainerRows(podJson, usage),
+      // CPU/memory unavailable (metrics-server down, pod too new, …) — containers are still listed.
+      topError: top.status === "rejected" ? String(top.reason?.message || top.reason) : null,
+    });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
   }

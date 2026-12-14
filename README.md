@@ -142,6 +142,7 @@ Click a pod row to open the menu:
 | Action | Command | Notes |
 |--------|---------|--------|
 | **Describe pod** | `kubectl describe pod` | Modal with full describe output |
+| **View containers** | `kubectl top pod <pod> --containers` (+ `kubectl get pod -o json`) | Panel with every container in the pod (main, init, sidecar, ephemeral): state, ready, restarts, **CPU**, **Memory**, image. Refreshes while open; containers without metrics show `—` |
 | **View logs** | `kubectl logs -f` | Pick a container, or **All containers**; click **Stream logs** |
 | **Export logs** | `kubectl exec … tar czf - … /opt/jfrog/<base>/var/log/` | **Artifactory & Xray pods only** (name starts with `artifactory` or `xray`); downloads `<base>Logs.tar.gz` |
 | **Delete pod** | `kubectl delete pod` | Confirmation (**YES** / **NO**); shows “Pod delete request sent” and closes the dialog |
@@ -326,6 +327,7 @@ Kubernetes API (via your kubeconfig)
 | `GET` | `/api/pod/describe?namespace=&pod=` | Describe output |
 | `DELETE` | `/api/pod?namespace=&pod=` | Delete pod |
 | `GET` | `/api/pod/containers?namespace=&pod=` | Container names for log picker |
+| `GET` | `/api/pod/container-usage?namespace=&pod=` | Per-container CPU/memory + state (View containers panel) |
 | `GET` | `/api/pod/logs?namespace=&pod=&container=` or `&all=1` | SSE log stream |
 
 Static assets are served from `public/`.
