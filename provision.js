@@ -33,38 +33,38 @@ export const PROVISION_ENABLED = !/^(0|false|no|off)$/i.test(String(process.env.
 export const MASTER_KEY_SECRET = process.env.MASTER_KEY_SECRET_NAME || "my-masterkey-secret";
 export const JOIN_KEY_SECRET = process.env.JOIN_KEY_SECRET_NAME || "my-joinkey-secret";
 /** Keys inside the secrets are fixed by the JFrog chart. */
-const MASTER_KEY_FIELD = "master-key";
-const JOIN_KEY_FIELD = "join-key";
+export const MASTER_KEY_FIELD = "master-key";
+export const JOIN_KEY_FIELD = "join-key";
 
 /** Authenticated image registry (replaces releases-docker.jfrog.io) and the default pull-secret name. */
 export const IMAGE_REGISTRY = process.env.JFROG_IMAGE_REGISTRY || "releases-authenticated-docker.jfrog.io";
 export const DEFAULT_PULL_SECRET = process.env.IMAGE_PULL_SECRET_NAME || "auth-releases";
 
-const RELEASE_NAME = process.env.ARTIFACTORY_RELEASE_NAME || "artifactory";
+export const RELEASE_NAME = process.env.ARTIFACTORY_RELEASE_NAME || "artifactory";
 /** StatefulSet / Secret created by the Artifactory chart's own PostgreSQL subchart. */
 const BUILTIN_PG_NAME = `${RELEASE_NAME}-postgresql`;
 const CHART_NAME = "artifactory";
 /** Upstream used when you supply a username/password instead of a configured Helm repo. */
-const CHART_REPO_URL = process.env.JFROG_CHART_REPO_URL || "https://charts.jfrog.io";
+export const CHART_REPO_URL = process.env.JFROG_CHART_REPO_URL || "https://charts.jfrog.io";
 /** Preferred pre-configured Helm repo name (see `helm repo list`). */
-const DEFAULT_HELM_REPO = process.env.JFROG_HELM_REPO_NAME || "auth-jfrog";
+export const DEFAULT_HELM_REPO = process.env.JFROG_HELM_REPO_NAME || "auth-jfrog";
 /** Name of the throw-away repo created in a temp Helm config when using credentials. */
-const TEMP_REPO_NAME = "jfrog-provision";
+export const TEMP_REPO_NAME = "jfrog-provision";
 /** Optional: pin the Helm chart version (not the Artifactory app version). Empty = latest. */
 const CHART_VERSION = process.env.ARTIFACTORY_CHART_VERSION || "";
 
-const KUBECTL_TIMEOUT_MS = 60_000;
-const HELM_TIMEOUT_MS = 6 * 60_000;
+export const KUBECTL_TIMEOUT_MS = 60_000;
+export const HELM_TIMEOUT_MS = 6 * 60_000;
 const MAX_JOBS = 20;
-const PG_READY_TIMEOUT_S = 300;
-const MAX_CUSTOM_VALUES_BYTES = 256 * 1024;
-const MAX_LOG_LINES = 500;
+export const PG_READY_TIMEOUT_S = 300;
+export const MAX_CUSTOM_VALUES_BYTES = 256 * 1024;
+export const MAX_LOG_LINES = 500;
 
-const VERSION_RE = /^\d+\.\d+\.\d+(?:[.-][0-9A-Za-z][0-9A-Za-z.-]*)?$/;
-const HEX_KEY_RE = /^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{48}|[0-9a-fA-F]{64})$/;
-const NS_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
-const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
-const SECRET_NAME_RE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
+export const VERSION_RE = /^\d+\.\d+\.\d+(?:[.-][0-9A-Za-z][0-9A-Za-z.-]*)?$/;
+export const HEX_KEY_RE = /^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{48}|[0-9a-fA-F]{64})$/;
+export const NS_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+export const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
+export const SECRET_NAME_RE = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
 
 /** @typedef {{ id: string, label: string, status: "pending"|"running"|"done"|"exists"|"failed", detail: string }} Step */
 /** @typedef {{ id: string, namespace: string, version: string, chart: object, tls: { mode: string, secretName?: string }, status: "running"|"succeeded"|"failed", steps: Step[], log: string[], error: string|null, startedAt: number, finishedAt: number|null }} Job */
@@ -76,7 +76,7 @@ const jobs = new Map();
  * Run a command, optionally feeding stdin (used so secret values never appear in argv / `ps`).
  * @returns {Promise<{ code: number|null, out: string, err: string }>}
  */
-function exec(cmd, args, { input, timeoutMs = KUBECTL_TIMEOUT_MS, env = process.env } = {}) {
+export function exec(cmd, args, { input, timeoutMs = KUBECTL_TIMEOUT_MS, env = process.env } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { env });
     const out = [];
@@ -106,10 +106,10 @@ function exec(cmd, args, { input, timeoutMs = KUBECTL_TIMEOUT_MS, env = process.
   });
 }
 
-const msg = (r) => (r.err.trim() || r.out.trim() || `exited ${r.code}`);
+export const msg = (r) => (r.err.trim() || r.out.trim() || `exited ${r.code}`);
 
 /** `kubectl get <args> -o name`: true / false (NotFound) / throws on any other failure. */
-async function kubectlExists(args) {
+export async function kubectlExists(args) {
   const r = await exec("kubectl", ["get", ...args, "-o", "name"]);
   if (r.code === 0) return true;
   if (/NotFound/i.test(r.err) || /not found/i.test(r.err)) return false;
@@ -117,7 +117,7 @@ async function kubectlExists(args) {
 }
 
 /** Repos from `helm repo list` (name + url). Empty list when none are configured. */
-async function listHelmRepos() {
+export async function listHelmRepos() {
   const r = await exec("helm", ["repo", "list", "-o", "json"]);
   if (r.code !== 0) {
     if (/no repositories/i.test(r.err) || /no repositories/i.test(r.out)) return [];
@@ -153,7 +153,7 @@ export function imageTagFromStatefulSetOutput(out, preferred = "postgresql") {
  * can fall back to individual `get`s.
  * @returns {Promise<Array<{ kind: string, name: string, type: string }>|null>}
  */
-async function listNamespaceResources(ns) {
+export async function listNamespaceResources(ns) {
   // Default (table) output is built server-side from object metadata only, which is much cheaper than
   // `-o json|jsonpath|name` — those make the API server ship every Secret's full payload (Helm release secrets are huge).
   const r = await exec("kubectl", ["get", "secrets,statefulsets,services", "-n", ns, "--no-headers"]);
@@ -176,9 +176,9 @@ async function listNamespaceResources(ns) {
  * `helm status` has to download and decode the whole release (≈10s for Artifactory); this is one cheap metadata call.
  * @returns {Promise<{ status: string, chart: null, revision: number }|null>} null when there is no release
  */
-async function helmReleaseFromLabels(ns) {
+export async function helmReleaseFromLabels(ns, release = RELEASE_NAME) {
   const r = await exec("kubectl", [
-    "get", "secrets", "-n", ns, "-l", `owner=helm,name=${RELEASE_NAME}`, "--no-headers", "--show-labels",
+    "get", "secrets", "-n", ns, "-l", `owner=helm,name=${release}`, "--no-headers", "--show-labels",
   ]);
   if (r.code !== 0) throw new Error(`helm release lookup: ${msg(r)}`);
   let best = null;
@@ -340,7 +340,7 @@ async function inspectTarget(ns, pullSecretName = DEFAULT_PULL_SECRET) {
   return info;
 }
 
-function secretManifest(ns, name, field, value) {
+export function secretManifest(ns, name, field, value) {
   return JSON.stringify({
     apiVersion: "v1",
     kind: "Secret",
@@ -371,7 +371,7 @@ const TLS_LABELS = {
 };
 
 /** Equivalent of `kubectl create secret docker-registry`, sent on stdin so the password never hits argv. */
-function pullSecretManifest(ns, name, username, password) {
+export function pullSecretManifest(ns, name, username, password) {
   const auth = Buffer.from(`${username}:${password}`).toString("base64");
   const dockerConfig = { auths: { [IMAGE_REGISTRY]: { username, password, auth } } };
   return JSON.stringify({
@@ -485,6 +485,11 @@ function newJob(ns, version, tls, chart, pullSecret, customValues, internalLb, d
     startedAt: Date.now(),
     finishedAt: null,
   };
+  return trackJob(job);
+}
+
+/** Register a job so `GET /api/provision/jobs/:id` can serve it (shared by Artifactory and Xray); keeps the newest MAX_JOBS. */
+export function trackJob(job) {
   jobs.set(job.id, job);
   while (jobs.size > MAX_JOBS) {
     const oldest = jobs.keys().next().value;
@@ -492,6 +497,12 @@ function newJob(ns, version, tls, chart, pullSecret, customValues, internalLb, d
     jobs.delete(oldest);
   }
   return job;
+}
+
+/** Whether a provisioning job (Artifactory or Xray) is currently running in this namespace. */
+export function runningJobIn(ns) {
+  for (const j of jobs.values()) if (j.status === "running" && j.namespace === ns) return j;
+  return null;
 }
 
 /**
@@ -811,7 +822,7 @@ async function runJob(
 }
 
 /** Reject cross-origin browser requests (the API has no auth; this blocks drive-by POSTs). */
-function sameOriginOnly(req, res, next) {
+export function sameOriginOnly(req, res, next) {
   const origin = req.get("origin");
   if (origin) {
     let host = "";
@@ -827,7 +838,7 @@ function sameOriginOnly(req, res, next) {
   next();
 }
 
-function checkNamespace(ns) {
+export function checkNamespace(ns) {
   if (typeof ns !== "string" || ns.length > 63 || !NS_RE.test(ns)) {
     return "Invalid namespace (lowercase letters, digits and '-', max 63 chars)";
   }
@@ -839,7 +850,7 @@ function checkNamespace(ns) {
  * Read the credentials stored for IMAGE_REGISTRY in an existing pull secret (server-side only — never sent to the client).
  * @returns {Promise<{ username: string, password: string }|null>}
  */
-async function readPullSecretCreds(ns, name) {
+export async function readPullSecretCreds(ns, name) {
   const r = await exec("kubectl", ["get", "secret", name, "-n", ns, "-o", "jsonpath={.data.\\.dockerconfigjson}"]);
   if (r.code !== 0 || !r.out.trim()) return null;
   try {
@@ -863,8 +874,8 @@ async function readPullSecretCreds(ns, name) {
  * Secret postgresql-credentials (`CREATE USER artifactory WITH PASSWORD '...'`). Server-side only.
  * @returns {Promise<string|null>}
  */
-async function readDedicatedDbPassword(ns) {
-  const r = await exec("kubectl", ["get", "secret", POSTGRES_SECRET, "-n", ns, "-o", "jsonpath={.data.init-artifactory\\.sql}"]);
+export async function readDedicatedDbPassword(ns, secret = POSTGRES_SECRET, key = "init-artifactory.sql") {
+  const r = await exec("kubectl", ["get", "secret", secret, "-n", ns, "-o", `jsonpath={.data.${key.replace(/\./g, "\\.")}}`]);
   if (r.code !== 0 || !r.out.trim()) return null;
   try {
     const sql = Buffer.from(r.out.trim(), "base64").toString("utf8");
@@ -882,9 +893,9 @@ async function readDedicatedDbPassword(ns) {
  * Only key paths leave this function, never values.
  * @returns {Promise<string[]>}
  */
-async function customKeysAlreadyDeployed(ns, revision, customValuesText) {
+export async function customKeysAlreadyDeployed(ns, revision, customValuesText, release = RELEASE_NAME) {
   const custom = parseValues(customValuesText); // throws on invalid YAML (message contains no values)
-  const args = ["get", "values", RELEASE_NAME, "-n", ns, "-o", "json"];
+  const args = ["get", "values", release, "-n", ns, "-o", "json"];
   if (revision) args.push("--revision", String(revision));
   const r = await exec("helm", args, { timeoutMs: HELM_TIMEOUT_MS });
   if (r.code !== 0) throw new Error(`could not read the values of the deployed release: ${msg(r)}`);

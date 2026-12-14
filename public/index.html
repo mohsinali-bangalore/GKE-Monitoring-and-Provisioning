@@ -8,6 +8,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js" defer></script>
     <script src="/app.js" type="module" defer></script>
     <script src="/provision.js" type="module" defer></script>
+    <script src="/xray.js" type="module" defer></script>
   </head>
   <body>
     <header class="header">
@@ -59,7 +60,8 @@
       <div class="row range-row provision-row">
         <span class="label">Provision</span>
         <button type="button" id="provision-open-btn" class="provision-open-btn">Provision Artifactory…</button>
-        <span class="hint">Create a namespace, key secrets and install JFrog Artifactory with Helm</span>
+        <button type="button" id="xray-open-btn" class="provision-open-btn">Provision Xray…</button>
+        <span class="hint">Install JFrog Artifactory with Helm (creates the namespace and key secrets), then add Xray to a namespace with a running Artifactory</span>
       </div>
     </section>
 
@@ -499,6 +501,197 @@ database:
 
         <div class="kubectl-modal-footer">
           <button type="button" id="provision-close-btn">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="modal-xray-backdrop" class="kubectl-modal-backdrop" hidden>
+      <div class="kubectl-modal-dialog card kubectl-modal-wide" role="dialog" aria-modal="true" aria-labelledby="xray-modal-title">
+        <div class="kubectl-modal-toolbar">
+          <h2 id="xray-modal-title" class="kubectl-modal-title">Provision JFrog Xray</h2>
+          <button type="button" class="kubectl-modal-close" id="xray-close-x" aria-label="Close">×</button>
+        </div>
+
+        <p id="xray-context" class="provision-context muted">Cluster context: …</p>
+
+        <form id="xray-form" class="provision-form" autocomplete="off">
+          <div class="provision-grid">
+            <div class="logs-control-group">
+              <label for="xray-namespace">Namespace</label>
+              <input id="xray-namespace" name="namespace" type="text" list="xray-ns-list" placeholder="namespace with a running Artifactory" spellcheck="false" required />
+              <datalist id="xray-ns-list"></datalist>
+              <span id="xray-ns-status" class="logs-hint muted"></span>
+            </div>
+            <div class="logs-control-group">
+              <label for="xray-version">Xray version <span class="muted">(optional)</span></label>
+              <input id="xray-version" name="version" type="text" placeholder="blank = the chart's default, e.g. 3.156.37" spellcheck="false" />
+              <span class="logs-hint muted">Sets every Xray image tag (<code>global.versions.xray</code>)</span>
+              <span id="xray-version-status" class="logs-hint muted"></span>
+            </div>
+          </div>
+
+          <div id="xray-artifactory" class="xray-artifactory" hidden>
+            <div class="xray-artifactory-title">Artifactory in this namespace</div>
+            <dl class="xray-facts">
+              <dt>Status</dt>
+              <dd id="xray-rt-status"></dd>
+              <dt>Version</dt>
+              <dd id="xray-rt-version"></dd>
+              <dt>External IP</dt>
+              <dd id="xray-rt-ip"></dd>
+              <dt>Xray connects to</dt>
+              <dd id="xray-rt-url"></dd>
+              <dt>Master &amp; join key</dt>
+              <dd id="xray-rt-keys"></dd>
+            </dl>
+            <p id="xray-problems" class="kubectl-modal-error provision-error" role="alert" hidden></p>
+          </div>
+
+          <div class="provision-grid">
+            <div class="logs-control-group">
+              <label for="xray-chart-source">Helm chart source</label>
+              <select id="xray-chart-source" class="provision-select">
+                <option value="repo" selected>Use a configured Helm repo</option>
+                <option value="credentials">Enter username &amp; password (charts.jfrog.io)</option>
+              </select>
+              <span id="xray-chart-hint" class="logs-hint muted"></span>
+            </div>
+            <div class="logs-control-group" id="xray-repo-group">
+              <label for="xray-helm-repo">Helm repo</label>
+              <select id="xray-helm-repo" class="provision-select"></select>
+              <span class="logs-hint muted">From <code>helm repo list</code> on the server machine</span>
+            </div>
+          </div>
+          <div class="provision-grid" id="xray-cred-group" hidden>
+            <div class="logs-control-group">
+              <label for="xray-chart-user">Username</label>
+              <input id="xray-chart-user" type="text" placeholder="JFrog username / email" spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="logs-control-group">
+              <label for="xray-chart-pass">Password / identity token</label>
+              <input id="xray-chart-pass" type="password" placeholder="password or access token" spellcheck="false" autocomplete="new-password" />
+              <span class="logs-hint muted">Used only for this run, in a temporary Helm config that is deleted afterwards.</span>
+            </div>
+          </div>
+
+          <div class="provision-key-block">
+            <div class="logs-control-group">
+              <label for="xray-pull-secret">Image pull secret</label>
+              <input id="xray-pull-secret" type="text" list="xray-pull-list" value="auth-releases" spellcheck="false" />
+              <datalist id="xray-pull-list"></datalist>
+              <span id="xray-pull-status" class="logs-hint muted"></span>
+            </div>
+            <div class="logs-control-group">
+              <label>Image registry</label>
+              <code id="xray-registry" class="provision-registry">releases-authenticated-docker.jfrog.io</code>
+              <span class="logs-hint muted">Applied as <code>global.imageRegistry</code> with <code>global.imagePullSecrets</code></span>
+            </div>
+          </div>
+          <div class="provision-key-block" id="xray-reg-cred-group" hidden>
+            <label class="logs-all-check" id="xray-reg-same-wrap" hidden>
+              <input type="checkbox" id="xray-reg-same" checked />
+              Use the same username &amp; password as the chart repository
+            </label>
+            <div class="logs-control-group" id="xray-reg-user-group">
+              <label for="xray-reg-user">Registry username</label>
+              <input id="xray-reg-user" type="text" spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="logs-control-group" id="xray-reg-pass-group">
+              <label for="xray-reg-pass">Registry password / identity token</label>
+              <input id="xray-reg-pass" type="password" spellcheck="false" autocomplete="new-password" />
+            </div>
+            <div class="provision-key-row">
+              <button type="button" id="xray-reg-test">Test login</button>
+              <span id="xray-reg-test-status" class="logs-hint muted"></span>
+            </div>
+          </div>
+
+          <div class="provision-grid">
+            <div class="logs-control-group">
+              <label for="xray-db-mode">PostgreSQL database</label>
+              <select id="xray-db-mode" class="provision-select">
+                <option value="builtin" selected>Built-in (installed by the Xray chart)</option>
+                <option value="dedicated">Dedicated PostgreSQL (deployed first, separate StatefulSet)</option>
+                <option value="existing" disabled hidden>Existing database (kept as it is)</option>
+              </select>
+              <span id="xray-db-hint" class="logs-hint muted">The chart's own PostgreSQL subchart is used; its version is pinned by the chart.</span>
+            </div>
+          </div>
+          <div id="xray-db-dedicated" class="provision-db-dedicated" hidden>
+            <div class="provision-key-block">
+              <div class="logs-control-group">
+                <label for="xray-db-version">PostgreSQL version</label>
+                <input id="xray-db-version" type="text" list="xray-db-version-list" value="16" spellcheck="false" />
+                <datalist id="xray-db-version-list"></datalist>
+                <span class="logs-hint muted">Official image <code id="xray-db-image">postgres</code> — a major (e.g. 16) or major.minor (16.4)</span>
+              </div>
+              <div class="logs-control-group">
+                <label for="xray-db-storage">Storage size</label>
+                <input id="xray-db-storage" type="text" value="50Gi" spellcheck="false" />
+                <span class="logs-hint muted">PersistentVolumeClaim for the data directory, e.g. 50Gi</span>
+              </div>
+              <div class="logs-control-group">
+                <label for="xray-db-password">Password for user <code>xray</code></label>
+                <div class="provision-key-row">
+                  <input id="xray-db-password" type="password" placeholder="8+ characters" spellcheck="false" autocomplete="new-password" />
+                  <button type="button" id="xray-db-gen">Generate</button>
+                </div>
+                <span id="xray-db-status" class="logs-hint muted"></span>
+              </div>
+              <label class="logs-all-check">
+                <input type="checkbox" id="xray-show-pw" />
+                Show password
+              </label>
+            </div>
+            <details class="provision-values provision-sql">
+              <summary>What will be created</summary>
+              <div class="provision-values-body">
+                <p class="logs-hint muted">
+                  Service <code>xray-db</code> (port 5432), StatefulSet <code>xray-db</code> and Secret <code>xray-db-credentials</code>,
+                  created and verified <strong>before</strong> Xray is installed. Init SQL (runs once on the empty data directory):
+                </p>
+                <pre id="xray-db-sql" class="kubectl-output provision-sql-pre"></pre>
+                <p class="logs-hint muted">Xray is then installed with these extra values:</p>
+                <pre class="kubectl-output provision-sql-pre">postgresql:
+  enabled: false
+database:
+  url: "postgres://xray-db:5432/xraydb?sslmode=disable"
+  user: xray
+  password: "********"</pre>
+              </div>
+            </details>
+          </div>
+
+          <details class="provision-values" id="xray-values-details">
+            <summary>Custom values.yaml <span class="muted">(optional)</span> <span id="xray-values-badge" class="provision-values-badge" hidden></span></summary>
+            <div class="provision-values-body">
+              <div class="provision-values-toolbar">
+                <input type="file" id="xray-values-file" accept=".yaml,.yml,text/yaml,text/plain" />
+                <button type="button" id="xray-values-clear">Clear</button>
+              </div>
+              <textarea id="xray-values-text" class="provision-values-text" rows="10" spellcheck="false" placeholder="# Paste or upload a Helm values.yaml to start Xray with it&#10;server:&#10;  resources:&#10;    requests:&#10;      memory: 2Gi"></textarea>
+              <p class="logs-hint muted">
+                Merged on top of the registry/pull-secret values. Settings chosen in this dialog (Artifactory URL, key secrets, version) are applied last and take precedence.
+                On an existing Xray release the file may only <strong>add</strong> keys that are not already set; keys it already has are refused.
+                The file is checked with <code>helm template</code> before anything is created, is kept only in a temporary file, and its content is never logged. Max 256&nbsp;KB.
+              </p>
+              <p id="xray-values-error" class="logs-hint err-text" hidden></p>
+            </div>
+          </details>
+
+          <p id="xray-release-status" class="logs-hint muted"></p>
+
+          <div class="provision-actions">
+            <button type="submit" id="xray-submit-btn" class="logs-start-btn" disabled>Provision Xray</button>
+          </div>
+        </form>
+
+        <ol id="xray-steps" class="provision-steps" hidden></ol>
+        <pre id="xray-log" class="kubectl-output provision-log" hidden></pre>
+        <p id="xray-error" class="kubectl-modal-error provision-error" role="alert" hidden></p>
+
+        <div class="kubectl-modal-footer">
+          <button type="button" id="xray-close-btn">Close</button>
         </div>
       </div>
     </div>

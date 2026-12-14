@@ -1139,8 +1139,54 @@ canvas {
 }
 
 /* Author `display` rules (flex/grid/…) beat the UA `[hidden]` style, so enforce it inside the dialog. */
-#modal-provision-backdrop [hidden] {
+#modal-provision-backdrop [hidden],
+#modal-xray-backdrop [hidden] {
   display: none !important;
+}
+
+/* ---- Provision Xray dialog: what the running Artifactory looks like ---- */
+.xray-artifactory {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0f151d;
+}
+
+.xray-artifactory-title {
+  margin-bottom: 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted, #8b98a9);
+}
+
+.xray-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.3rem 1rem;
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.xray-facts dt {
+  color: var(--muted, #8b98a9);
+}
+
+.xray-facts dd {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.xray-facts dd a {
+  color: #7fb2ff;
+  text-decoration: underline;
+}
+
+.xray-artifactory .provision-error {
+  margin: 0.6rem 0 0;
+  white-space: pre-line;
 }
 
 .provision-sql {

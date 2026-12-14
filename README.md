@@ -236,7 +236,61 @@ Extra env vars: `PROVISION_ENABLED` (`false` disables all write endpoints), `MAS
 | `GET` | `/api/provision/artifactory/preflight?namespace=&pullSecret=` | What already exists in the namespace |
 | `POST` | `/api/provision/artifactory` | Start job: `{ namespace, version, masterKey?, joinKey?, tlsMode, tlsSecretName?, chartSource: "repo"\|"credentials", helmRepo?, chartUsername?, chartPassword?, pullSecretName?, registryUsername?, registryPassword?, dbMode?: "builtin"\|"dedicated", dbVersion?, dbStorage?, dbPassword? }` |
 | `POST` | `/api/provision/registry-check` | `{ username, password }` → `{ result: ok\|invalid\|forbidden\|unreachable\|unknown, message }` (credentials go only to the registry) |
+| `GET` | `/api/provision/xray/config` | Xray release name, database names, Helm repos, init SQL preview |
+| `GET` | `/api/provision/xray/preflight?namespace=&pullSecret=` | Does the namespace exist, is Artifactory running (version, External IP, URL Xray will use), key secrets, existing Xray release / database |
+| `POST` | `/api/provision/xray` | Start job: `{ namespace, version?, chartSource: "repo"\|"credentials", helmRepo?, chartUsername?, chartPassword?, pullSecretName?, registryUsername?, registryPassword?, dbMode?: "builtin"\|"dedicated", dbVersion?, dbStorage?, dbPassword?, customValues? }` |
 | `GET` | `/api/provision/jobs/:id` | Job steps + log |
+
+### Provision Xray
+
+Click **Provision Xray…** (next to the Artifactory button). Xray cannot run without Artifactory, so this flow **never creates the namespace or the key secrets** — it connects Xray to an Artifactory that is already running:
+
+1. Enter the **namespace**. The server checks (read-only, ~2 s) whether it exists and whether it has a **running Artifactory** (StatefulSet `artifactory` with at least one ready pod).
+2. If Artifactory is running, the dialog shows its **version**, its **External IP** (a link to `http://<ip>/ui/login`, opens in a new tab) and the **URL Xray will connect to** (`xray.jfrogUrl`). If the nginx service has no External IP (e.g. `ClusterIP`), Xray is pointed at the in-cluster address of that service instead (`http://<service>.<ns>.svc`) and the dialog says so; with nginx disabled it falls back to the Artifactory service's router port (`:8082`).
+3. If the namespace does not exist, has no Artifactory, or Artifactory is not ready, a bold red message explains why and **Provision Xray stays disabled** (the server refuses the request too).
+
+| Field | Notes |
+|-------|-------|
+| **Master key / join key** | Not entered: Xray **reuses the existing** `my-masterkey-secret` and `my-joinkey-secret` of the namespace (`xray.masterKeySecretName` / `xray.joinKeySecretName`), unchanged. If either is missing, provisioning is blocked |
+| **Xray version** *(optional)* | Sets every Xray image tag (`global.versions.xray`). Blank = the chart's default. When Xray already runs, pre-filled with the running version (image tag of the `xray-server` container); anything you type is never overwritten |
+| **Helm chart source**, **Image pull secret**, **Registry login check** | Same as Artifactory (chart `xray`, release `xray`). Normally the existing `auth-releases` secret in the namespace is reused untouched |
+| **PostgreSQL database** | **Built-in** (the Xray chart's own PostgreSQL) or **Dedicated** (see below). An existing Xray release **locks the database type** to the one it runs on, exactly like Artifactory |
+| **Custom values.yaml** *(optional)* | Same feature as Artifactory: uploaded/pasted YAML merged on top of the registry values, validated with `helm template` first, never logged. On an existing Xray release it may only **add** keys that the deployed release doesn't already set (checked on the `xray` release) |
+
+On **Provision Xray** the server shows live progress: chart access → *(custom values check)* → Artifactory/URL confirmed → key secrets confirmed (not modified) → pull secret → *(dedicated PostgreSQL create + login check)* → `helm upgrade --install xray <repo>/xray -n <ns> …` with:
+
+```
+--set-string xray.jfrogUrl=http://<External IP>
+--set xray.masterKeySecretName=my-masterkey-secret --set xray.joinKeySecretName=my-joinkey-secret
+--set-string global.versions.xray=<version>        # only if a version is given
+```
+
+#### Xray with a dedicated PostgreSQL
+
+Created in the same namespace **before** Xray, as a separate server so it never touches Artifactory's `postgresql`: Secret `xray-db-credentials`, Service `xray-db` (5432) and StatefulSet `xray-db` (official `postgres:<version>`, 13–17, PVC default `50Gi`, `max_connections=1500` like the chart's bundled database). The init SQL runs once on the empty data directory:
+
+```sql
+CREATE USER xray WITH PASSWORD '<password>';
+CREATE DATABASE xraydb WITH OWNER=xray ENCODING='UTF8' lc_collate='en_US.utf8' lc_ctype='en_US.utf8' template=template0;
+GRANT ALL PRIVILEGES ON DATABASE xraydb TO xray;
+```
+
+The job waits for the rollout and proves the `xray` login (over the pod IP) before installing Xray; an existing `xray-db` is reused unchanged (blank password = the one stored in `xray-db-credentials`). Xray then receives (password on stdin, redacted from the log):
+
+```yaml
+postgresql:
+  enabled: false
+database:
+  url: "postgres://xray-db:5432/xraydb?sslmode=disable"
+  user: xray
+  password: "<password>"
+```
+
+#### Upgrading an existing Xray release
+
+The Xray chart refuses every upgrade without `unifiedUpgradeAllowed: true`, and an upgrade with the built-in PostgreSQL additionally needs `databaseUpgradeReady: true` and the running PostgreSQL image tag kept (`postgresql.image.tag`) — the app sets these automatically when a release already exists. Unlike the Artifactory flow, an existing Xray release is upgraded with `--reset-then-reuse-values`, so its current settings (resources, replicas, earlier custom values, …) are **kept** and only the values from the dialog are layered on top; this also makes "custom values may only add keys" safe to repeat.
+
+Extra env vars: `XRAY_RELEASE_NAME` (default `xray`), `XRAY_CHART_VERSION` (pin the chart). The registry, pull-secret, Helm repo and `POSTGRES_IMAGE` variables of the Artifactory flow apply as well. Jobs from both dialogs share one store and one running job per namespace at a time.
 
 ### Status bar
 

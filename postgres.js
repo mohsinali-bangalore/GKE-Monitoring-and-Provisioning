@@ -1,5 +1,7 @@
 /**
- * Dedicated PostgreSQL for Artifactory: validation, manifests and Helm values.
+ * Dedicated PostgreSQL for Artifactory and Xray: validation, manifests and Helm values.
+ * Each product has its own profile (names, database, role, init SQL) over one shared manifest builder; the
+ * Artifactory description below applies to Xray with its own names (see the XRAY_* exports further down).
  *
  * "Dedicated" = a standalone PostgreSQL StatefulSet + Service (named `postgresql`) deployed in the
  * same namespace *before* Artifactory, using the official Docker Hub image `postgres:<version>`.
@@ -62,14 +64,35 @@ export function initSql(password) {
 /** Same SQL with the password masked, for display in the UI / logs. */
 export const INIT_SQL_PREVIEW = initSql("********");
 
-const LABELS = { app: POSTGRES_NAME, "app.kubernetes.io/managed-by": "gke-monitoring-ui" };
+/**
+ * Describes one dedicated PostgreSQL (names, database, role, init script) so Artifactory and Xray can each get their own.
+ * @typedef {{ name: string, secret: string, db: string, user: string, initKey: string, initFile: string,
+ *   maxConnections: number, initSql: (password: string) => string }} PgProfile
+ */
+
+/** @type {PgProfile} */
+export const ARTIFACTORY_PG = {
+  name: POSTGRES_NAME,
+  secret: POSTGRES_SECRET,
+  db: DB_NAME,
+  user: DB_USER,
+  initKey: "init-artifactory.sql",
+  initFile: "10-artifactory.sql",
+  // Artifactory opens up to ~80 pooled connections; the image default (100) is tight.
+  maxConnections: 300,
+  initSql,
+};
 
 /**
  * `kind: List` of Secret + Service + StatefulSet, for `kubectl create -f -` (credentials stay off argv).
+ * @param {PgProfile} profile
  * @param {string} ns
  * @param {{ version: string, storage: string, password: string, superuserPassword: string }} o
  */
-export function postgresManifestList(ns, { version, storage, password, superuserPassword }) {
+export function buildPostgresManifestList(profile, ns, { version, storage, password, superuserPassword }) {
+  const NAME = profile.name;
+  const SECRET = profile.secret;
+  const labels = { app: NAME, "app.kubernetes.io/managed-by": "gke-monitoring-ui" };
   const probe = { exec: { command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres"] } };
   return JSON.stringify({
     apiVersion: "v1",
@@ -78,42 +101,41 @@ export function postgresManifestList(ns, { version, storage, password, superuser
       {
         apiVersion: "v1",
         kind: "Secret",
-        metadata: { name: POSTGRES_SECRET, namespace: ns, labels: LABELS },
+        metadata: { name: SECRET, namespace: ns, labels },
         type: "Opaque",
-        stringData: { "postgres-password": superuserPassword, "init-artifactory.sql": initSql(password) },
+        stringData: { "postgres-password": superuserPassword, [profile.initKey]: profile.initSql(password) },
       },
       {
         apiVersion: "v1",
         kind: "Service",
-        metadata: { name: POSTGRES_NAME, namespace: ns, labels: LABELS },
+        metadata: { name: NAME, namespace: ns, labels },
         spec: {
           type: "ClusterIP",
-          selector: { app: POSTGRES_NAME },
+          selector: { app: NAME },
           ports: [{ name: "postgresql", port: 5432, targetPort: "postgresql" }],
         },
       },
       {
         apiVersion: "apps/v1",
         kind: "StatefulSet",
-        metadata: { name: POSTGRES_NAME, namespace: ns, labels: LABELS },
+        metadata: { name: NAME, namespace: ns, labels },
         spec: {
-          serviceName: POSTGRES_NAME,
+          serviceName: NAME,
           replicas: 1,
-          selector: { matchLabels: { app: POSTGRES_NAME } },
+          selector: { matchLabels: { app: NAME } },
           template: {
-            metadata: { labels: { app: POSTGRES_NAME } },
+            metadata: { labels: { app: NAME } },
             spec: {
               containers: [
                 {
-                  name: POSTGRES_NAME,
+                  name: NAME,
                   image: `${POSTGRES_IMAGE}:${version}`,
-                  // Artifactory opens up to ~80 pooled connections; the image default (100) is tight.
-                  args: ["-c", "max_connections=300"],
+                  args: ["-c", `max_connections=${profile.maxConnections}`],
                   ports: [{ name: "postgresql", containerPort: 5432 }],
                   env: [
                     {
                       name: "POSTGRES_PASSWORD",
-                      valueFrom: { secretKeyRef: { name: POSTGRES_SECRET, key: "postgres-password" } },
+                      valueFrom: { secretKeyRef: { name: SECRET, key: "postgres-password" } },
                     },
                     // Sub-directory avoids the `lost+found` problem on freshly formatted volumes.
                     { name: "PGDATA", value: "/var/lib/postgresql/data/pgdata" },
@@ -132,7 +154,7 @@ export function postgresManifestList(ns, { version, storage, password, superuser
               volumes: [
                 {
                   name: "initdb",
-                  secret: { secretName: POSTGRES_SECRET, items: [{ key: "init-artifactory.sql", path: "10-artifactory.sql" }] },
+                  secret: { secretName: SECRET, items: [{ key: profile.initKey, path: profile.initFile }] },
                 },
               ],
             },
@@ -147,6 +169,66 @@ export function postgresManifestList(ns, { version, storage, password, superuser
       },
     ],
   });
+}
+
+/**
+ * Artifactory's dedicated PostgreSQL manifests.
+ * @param {string} ns
+ * @param {{ version: string, storage: string, password: string, superuserPassword: string }} o
+ */
+export function postgresManifestList(ns, o) {
+  return buildPostgresManifestList(ARTIFACTORY_PG, ns, o);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Xray's dedicated PostgreSQL (separate server, so it never collides with Artifactory's `postgresql`, nor with the
+// `<release>-postgresql` that the Xray chart's own bundled database would create).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Xray's database/role (matches the chart's bundled defaults: user xray, database xraydb). */
+export const XRAY_DB_NAME = "xraydb";
+export const XRAY_DB_USER = "xray";
+/** StatefulSet + Service name (also the host in Xray's database URL) and the Secret with its init SQL. */
+export const XRAY_PG_NAME = "xray-db";
+export const XRAY_PG_SECRET = "xray-db-credentials";
+
+export function xrayInitSql(password) {
+  return [
+    `CREATE USER ${XRAY_DB_USER} WITH PASSWORD ${sqlLiteral(password)};`,
+    `CREATE DATABASE ${XRAY_DB_NAME} WITH OWNER=${XRAY_DB_USER} ENCODING='UTF8' lc_collate='en_US.utf8' lc_ctype='en_US.utf8' template=template0;`,
+    `GRANT ALL PRIVILEGES ON DATABASE ${XRAY_DB_NAME} TO ${XRAY_DB_USER};`,
+    "",
+  ].join("\n");
+}
+
+export const XRAY_INIT_SQL_PREVIEW = xrayInitSql("********");
+
+/** @type {PgProfile} */
+export const XRAY_PG = {
+  name: XRAY_PG_NAME,
+  secret: XRAY_PG_SECRET,
+  db: XRAY_DB_NAME,
+  user: XRAY_DB_USER,
+  initKey: "init-xray.sql",
+  initFile: "10-xray.sql",
+  // The chart's bundled PostgreSQL uses 1500 (many Xray services keep pools open).
+  maxConnections: 1500,
+  initSql: xrayInitSql,
+};
+
+/** Xray's database URL (same namespace → plain service name). */
+export const XRAY_DB_URL = `postgres://${XRAY_PG_NAME}:5432/${XRAY_DB_NAME}?sslmode=disable`;
+
+/** Extra Helm values (YAML lines) that point Xray at the dedicated database and turn the bundled one off. */
+export function xrayDedicatedDbValuesLines(password) {
+  return [
+    "postgresql:",
+    "  enabled: false",
+    "database:",
+    `  url: ${JSON.stringify(XRAY_DB_URL)}`,
+    `  user: ${XRAY_DB_USER}`,
+    `  password: ${JSON.stringify(password)}`,
+  ];
 }
 
 /** JDBC URL for the dedicated server (same namespace → plain service name). */
