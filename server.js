@@ -461,6 +461,29 @@ function buildSeries(samples, mode, topN) {
 }
 
 const app = express();
+// Express 4 does not catch errors from async handlers; unhandled, they terminate the whole process. Forward them to the
+// error handler below instead (Express 5 does this natively). One-argument `app.get(name)` is the settings getter.
+for (const method of ["get", "post", "put", "patch", "delete"]) {
+  const register = app[method].bind(app);
+  app[method] = (route, ...handlers) =>
+    handlers.length === 0
+      ? register(route)
+      : register(
+          route,
+          ...handlers.map((h) =>
+            typeof h === "function" && h.length < 4
+              ? (req, res, next) => {
+                  try {
+                    const out = h(req, res, next);
+                    if (out && typeof out.catch === "function") out.catch(next);
+                  } catch (e) {
+                    next(e);
+                  }
+                }
+              : h
+          )
+        );
+}
 app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "public")));
 registerProvisionRoutes(app);
@@ -823,6 +846,13 @@ app.get("/api/pod/logs", (req, res) => {
       child.kill("SIGTERM");
     } catch (_) {}
   });
+});
+
+app.use((err, req, res, next) => {
+  console.error(`${req.method} ${req.path} failed:`, err);
+  if (res.headersSent) return next(err);
+  const status = Number(err?.status || err?.statusCode) || 500; // e.g. 400 from a malformed JSON body
+  res.status(status).json({ error: status >= 500 ? `Internal error: ${String(err?.message || err)}` : String(err?.message || err) });
 });
 
 app.listen(PORT, async () => {

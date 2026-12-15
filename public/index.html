@@ -379,7 +379,7 @@
             </div>
             <div class="logs-control-group">
               <label for="provision-version">Artifactory version</label>
-              <input id="provision-version" name="version" type="text" placeholder="e.g. 7.98.9" spellcheck="false" required />
+              <input id="provision-version" name="version" type="text" placeholder="blank = latest" spellcheck="false" />
               <span class="logs-hint muted">Sets the image tag (<code>artifactory.image.tag</code>)</span>
               <span id="provision-version-status" class="logs-hint muted"></span>
             </div>
@@ -595,7 +595,7 @@ database:
             </div>
             <div class="logs-control-group">
               <label for="xray-version">Xray version <span class="muted">(optional)</span></label>
-              <input id="xray-version" name="version" type="text" placeholder="blank = the chart's default, e.g. 3.156.37" spellcheck="false" />
+              <input id="xray-version" name="version" type="text" placeholder="blank = latest" spellcheck="false" />
               <span class="logs-hint muted">Sets every Xray image tag (<code>global.versions.xray</code>)</span>
               <span id="xray-version-status" class="logs-hint muted"></span>
             </div>
@@ -729,6 +729,69 @@ database:
   url: "postgres://xray-db:5432/xraydb?sslmode=disable"
   user: xray
   password: "********"</pre>
+              </div>
+            </details>
+          </div>
+
+          <label class="logs-all-check">
+            <input type="checkbox" id="xray-valkey-enable" />
+            Enable Valkey
+          </label>
+          <p id="xray-valkey-note" class="logs-hint muted" hidden></p>
+          <div id="xray-valkey-group" class="provision-db-dedicated" hidden>
+            <div class="provision-key-block">
+              <div class="logs-control-group">
+                <label for="xray-valkey-password">Valkey password</label>
+                <div class="provision-key-row">
+                  <input id="xray-valkey-password" type="password" placeholder="8+ characters" spellcheck="false" autocomplete="new-password" />
+                  <button type="button" id="xray-valkey-gen">Generate</button>
+                </div>
+                <span id="xray-valkey-status" class="logs-hint muted"></span>
+              </div>
+              <label class="logs-all-check">
+                <input type="checkbox" id="xray-valkey-show" />
+                Show password
+              </label>
+            </div>
+            <details class="provision-values provision-sql">
+              <summary>What will be added</summary>
+              <div class="provision-values-body">
+                <p class="logs-hint muted">Xray is installed with these extra values (the password is hidden in the log):</p>
+                <pre class="kubectl-output provision-sql-pre">global:
+  valkey:
+    password: "********"
+valkey:
+  enabled: true
+valkeyPvcResizeAcknowledged: true</pre>
+                <p class="logs-hint muted">
+                  <code>valkeyPvcResizeAcknowledged: true</code> answers the chart's check about its larger default Valkey volume (200Gi).
+                  If Valkey already runs in this namespace with a smaller volume, replace or expand its PersistentVolumeClaims first
+                  (see the chart notes), otherwise the upgrade stops at that check.
+                </p>
+              </div>
+            </details>
+          </div>
+
+          <label class="logs-all-check">
+            <input type="checkbox" id="xray-catalog-enable" />
+            Enable Catalog
+          </label>
+          <p id="xray-catalog-note" class="logs-hint muted" hidden></p>
+          <div id="xray-catalog-group" class="provision-db-dedicated" hidden>
+            <details class="provision-values provision-sql">
+              <summary>What will be added</summary>
+              <div class="provision-values-body">
+                <p class="logs-hint muted">
+                  Xray is installed with these extra values. <code>catalog.jfrogUrl</code> is the External IP of Artifactory's
+                  nginx Service in this namespace:
+                </p>
+                <pre id="xray-catalog-preview" class="kubectl-output provision-sql-pre"></pre>
+                <p class="logs-hint muted">
+                  <code>catalog.database.password</code> must equal the password of the chart's built-in PostgreSQL (the chart's default is
+                  blank, which leaves the catalog pod stuck in its <code>wait-for-catalog-database</code> init container). On an existing
+                  Xray it is read from Secret <code>xray-postgresql</code> on the server; on a first install a password is generated and also
+                  set on PostgreSQL. It is hidden in the job log.
+                </p>
               </div>
             </details>
           </div>

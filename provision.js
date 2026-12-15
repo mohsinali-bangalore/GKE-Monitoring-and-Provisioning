@@ -165,8 +165,13 @@ export async function listNamespaceResources(ns) {
     const m = /^([a-z]+)(?:\.[a-z0-9.]+)?\/(.+)$/.exec(cols[0] || "");
     const kind = m && kinds[m[1]];
     if (!kind) continue;
-    // Secret table columns: NAME TYPE DATA AGE
-    out.push({ kind, name: m[2], type: kind === "Secret" ? cols[1] || "" : "" });
+    // Secret table columns: NAME TYPE DATA AGE. StatefulSet table columns: NAME READY AGE (e.g. "3/3").
+    out.push({
+      kind,
+      name: m[2],
+      type: kind === "Secret" ? cols[1] || "" : "",
+      ...(kind === "StatefulSet" ? { ready: cols[1] || "" } : {}),
+    });
   }
   return out;
 }
@@ -475,7 +480,7 @@ function newJob(ns, version, tls, chart, pullSecret, customValues, internalLb, d
         : []),
       {
         id: "helm",
-        label: `Install Artifactory ${version} (helm release ${RELEASE_NAME}, TLS: ${TLS_LABELS[tls.mode]}${database.mode === "dedicated" ? `, dedicated PostgreSQL ${database.version}` : ", built-in PostgreSQL"}, ${internalLb ? "internal" : "default"} load balancer${customValues ? ", custom values" : ""})`,
+        label: `Install Artifactory${version ? ` ${version}` : ""} (helm release ${RELEASE_NAME}, TLS: ${TLS_LABELS[tls.mode]}${database.mode === "dedicated" ? `, dedicated PostgreSQL ${database.version}` : ", built-in PostgreSQL"}, ${internalLb ? "internal" : "default"} load balancer${customValues ? ", custom values" : ""})`,
         status: "pending",
         detail: "",
       },
@@ -518,11 +523,10 @@ function helmValueArgs(job, valuesFile) {
     `artifactory.masterKeySecretName=${MASTER_KEY_SECRET}`,
     "--set",
     `artifactory.joinKeySecretName=${JOIN_KEY_SECRET}`,
-    "--set-string",
-    `artifactory.image.tag=${job.version}`,
-    // JFrog publishes nginx-artifactory-pro with the same tags; keep it aligned with Artifactory.
-    "--set-string",
-    `nginx.image.tag=${job.version}`,
+    // Blank version = the chart's own image tags (latest). When set, nginx uses the same tag as Artifactory.
+    ...(job.version
+      ? ["--set-string", `artifactory.image.tag=${job.version}`, "--set-string", `nginx.image.tag=${job.version}`]
+      : []),
     ...tlsHelmArgs(job.tls),
     ...(CHART_VERSION ? ["--version", CHART_VERSION] : []),
   ];
@@ -988,8 +992,9 @@ export function registerProvisionRoutes(app) {
 
     const bad = checkNamespace(ns);
     if (bad) return res.status(400).json({ error: bad });
-    if (!VERSION_RE.test(version) || version.length > 40) {
-      return res.status(400).json({ error: "Invalid Artifactory version (expected e.g. 7.98.9)" });
+    // Blank = the chart's default image tags. A typed version must look like 7.98.9.
+    if (version && (!VERSION_RE.test(version) || version.length > 40)) {
+      return res.status(400).json({ error: "Invalid Artifactory version (expected e.g. 7.98.9, or blank for latest)" });
     }
 
     const tlsMode = String(req.body?.tlsMode ?? "selfsigned");

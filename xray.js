@@ -160,6 +160,26 @@ export function xrayProblems(info) {
 }
 
 /**
+ * Password of the chart's bundled PostgreSQL (Secret `<release>-postgresql`, key `password`). Server-side only: it is
+ * written into Helm values on stdin and redacted in the job log, never returned to the browser.
+ * @returns {Promise<string|null>}
+ */
+export async function readBuiltinPostgresPassword(ns) {
+  const r = await exec("kubectl", ["get", "secret", XRAY_BUILTIN_PG_NAME, "-n", ns, "-o", "jsonpath={.data.password}"]);
+  if (r.code !== 0 || !r.out.trim()) return null;
+  const pw = Buffer.from(r.out.trim(), "base64").toString("utf8");
+  return pw || null;
+}
+
+/** Valkey password: 8–128 characters, no whitespace or control characters (it is also embedded in connection settings). */
+export function checkValkeyPassword(p) {
+  const s = String(p ?? "");
+  if (s.length < 8 || s.length > 128) return "Valkey password must be 8–128 characters";
+  if (/[\s\u0000-\u001f\u007f]/.test(s)) return "Valkey password must not contain spaces or control characters";
+  return null;
+}
+
+/**
  * Values passed to Helm on stdin (`-f -`), never on argv. Contains a credential (the database password) only for the
  * dedicated database option, and the job log redacts it.
  *  - global: authenticated registry + pull secret
@@ -167,7 +187,7 @@ export function xrayProblems(info) {
  *  - existing release: the chart refuses every upgrade unless `unifiedUpgradeAllowed` is set, and an upgrade with
  *    the bundled PostgreSQL additionally needs `databaseUpgradeReady` and the running PostgreSQL image tag retained.
  */
-export function xrayBaseValuesYaml(job, dbPassword = "") {
+export function xrayBaseValuesYaml(job, dbPassword = "", valkeyPassword = "", catalogDbPassword = "") {
   const lines = [
     "global:",
     "  security:",
@@ -176,6 +196,28 @@ export function xrayBaseValuesYaml(job, dbPassword = "") {
     "  imagePullSecrets:",
     `    - ${JSON.stringify(job.pullSecret.name)}`,
   ];
+  // "Enable Valkey": `global.valkey.password` lives inside the `global:` block above, so it is added before any other
+  // top-level key. valkeyPvcResizeAcknowledged answers the chart's guard about the larger default Valkey volume.
+  if (job.valkey?.enabled) {
+    lines.push("  valkey:", `    password: ${JSON.stringify(valkeyPassword)}`);
+    lines.push("valkey:", "  enabled: true", "valkeyPvcResizeAcknowledged: true");
+  }
+  // catalog.jfrogUrl must be Artifactory's External IP (the chart's catalog does not accept the in-cluster address).
+  // catalog.database.password must equal the bundled PostgreSQL password: the chart bakes it into the catalog's
+  // `wait-for-catalog-database` init container (and the catalog itself), and its default is blank, so without it the
+  // catalog pod waits forever. A first install also pins that password on the bundled PostgreSQL itself.
+  if (job.catalog?.enabled) {
+    lines.push(
+      "catalog:",
+      "  enabled: true",
+      `  jfrogUrl: ${JSON.stringify(job.catalog.jfrogUrl)}`,
+      "  database:",
+      `    password: ${JSON.stringify(catalogDbPassword)}`,
+      "  cache:",
+      "    enabled: true"
+    );
+    if (job.catalog.pinPostgresPassword) lines.push("postgresql:", "  auth:", `    password: ${JSON.stringify(catalogDbPassword)}`);
+  }
   if (job.database.mode === "dedicated") lines.push(...xrayDedicatedDbValuesLines(dbPassword));
   if (job.upgrade) lines.push("unifiedUpgradeAllowed: true");
   if (job.database.mode === "builtin" && job.builtinUpgrade) {
@@ -237,6 +279,18 @@ export function parseStatefulSetState(out) {
 }
 
 /**
+ * Valkey objects found in the namespace listing (`{kind,name,ready?}` rows). "running" = a Valkey StatefulSet with at
+ * least one ready pod (READY column "n/m"). A Valkey Service alone still counts as "found".
+ */
+export function summarizeValkey(resources) {
+  const vk = (resources || []).filter((x) => /valkey/i.test(x.name));
+  const statefulSets = vk.filter((x) => x.kind === "StatefulSet").map((x) => ({ name: x.name, ready: x.ready || "" }));
+  const services = vk.filter((x) => x.kind === "Service").map((x) => x.name);
+  const running = statefulSets.some((s) => Number(String(s.ready).split("/")[0]) >= 1);
+  return { found: statefulSets.length > 0 || services.length > 0, running, statefulSets, services };
+}
+
+/**
  * Everything the dialog / job needs to know about the target namespace before changing anything. All lookups are
  * independent, so they run in parallel (cost ≈ one API round trip). Reads names, labels and image tags only —
  * never Secret data.
@@ -289,6 +343,11 @@ export async function inspectXrayTarget(ns, pullSecretName = DEFAULT_PULL_SECRET
     postgresStatefulSetExists: false,
     postgresServiceExists: false,
     postgresSecretExists: false,
+    /**
+     * Valkey already in the namespace (any StatefulSet or Service with "valkey" in its name). While it is there the
+     * "Enable Valkey" option is off: enabling it again would collide with it (and with its fixed-size volumes).
+     */
+    valkey: { found: false, running: false, statefulSets: [], services: [] },
     /** Reasons Xray can't be provisioned here (empty = ready). */
     problems: [],
     errors: [],
@@ -359,6 +418,7 @@ export async function inspectXrayTarget(ns, pullSecretName = DEFAULT_PULL_SECRET
     info.postgresSecretExists = Boolean(has("Secret", XRAY_PG_SECRET));
     info.postgresStatefulSetExists = Boolean(has("StatefulSet", XRAY_PG_NAME));
     info.postgresServiceExists = Boolean(has("Service", XRAY_PG_NAME));
+    info.valkey = summarizeValkey(res);
     const pull = has("Secret", pullSecretName);
     info.pullSecretExists = Boolean(pull);
     info.dockerSecrets = res
@@ -419,7 +479,7 @@ export async function inspectXrayTarget(ns, pullSecretName = DEFAULT_PULL_SECRET
 // Job
 // ---------------------------------------------------------------------------------------------------------------------
 
-function newXrayJob(ns, target, chart, pullSecret, customValues, database, version) {
+function newXrayJob(ns, target, chart, pullSecret, customValues, database, version, valkey, catalog) {
   const a = target.artifactory;
   const dbLabel =
     database.mode === "dedicated"
@@ -437,6 +497,10 @@ function newXrayJob(ns, target, chart, pullSecret, customValues, database, versi
     pullSecret,
     database,
     customValues,
+    /** "Enable Valkey" option: `{ enabled: true }` (the password is never stored on the job). */
+    valkey,
+    /** "Enable Catalog" option: `{ enabled: true, jfrogUrl }` (Artifactory's External IP). */
+    catalog,
     jfrogUrl: a.jfrogUrl,
     /** True when a Xray Helm release already exists (Helm treats the run as an upgrade). */
     upgrade: Boolean(target.release),
@@ -476,7 +540,7 @@ function newXrayJob(ns, target, chart, pullSecret, customValues, database, versi
         : []),
       {
         id: "helm",
-        label: `Install Xray${version ? ` ${version}` : ""} (helm release ${XRAY_RELEASE_NAME}, ${dbLabel}${customValues ? ", custom values" : ""})`,
+        label: `Install Xray${version ? ` ${version}` : ""} (helm release ${XRAY_RELEASE_NAME}, ${dbLabel}${valkey?.enabled ? ", Valkey enabled" : ""}${catalog?.enabled ? ", catalog enabled" : ""}${customValues ? ", custom values" : ""})`,
         status: "pending",
         detail: "",
       },
@@ -492,9 +556,9 @@ function newXrayJob(ns, target, chart, pullSecret, customValues, database, versi
 async function runXrayJob(
   job,
   target,
-  { chartPassword, registryUsername, registryPassword, customValues, dbPassword, registryNote = "", dbNote = "" }
+  { chartPassword, registryUsername, registryPassword, customValues, dbPassword, valkeyPassword = "", catalogDbPassword = "", registryNote = "", dbNote = "" }
 ) {
-  const secrets = [chartPassword, registryPassword, dbPassword].filter(Boolean);
+  const secrets = [chartPassword, registryPassword, dbPassword, valkeyPassword, catalogDbPassword].filter(Boolean);
   const clean = (s) => {
     let t = String(s);
     for (const v of secrets) t = t.split(v).join("********");
@@ -570,7 +634,7 @@ async function runXrayJob(
       // NOTE: no --is-upgrade here — `helm template` cannot `lookup` the existing secrets of the bundled subcharts.
       const tplArgs = ["template", XRAY_RELEASE_NAME, chartRef, "--namespace", ns, ...xrayHelmArgs(job, valuesFile)];
       log(`$ helm template ${XRAY_RELEASE_NAME} ${chartRef} -n ${ns} -f - -f <custom values> …`);
-      const t = await exec("helm", tplArgs, { timeoutMs: HELM_TIMEOUT_MS, env: helmEnv, input: xrayBaseValuesYaml(job, dbPassword) });
+      const t = await exec("helm", tplArgs, { timeoutMs: HELM_TIMEOUT_MS, env: helmEnv, input: xrayBaseValuesYaml(job, dbPassword, valkeyPassword, catalogDbPassword) });
       if (t.code !== 0) throw new Error(`Custom values are not valid for this chart: ${msg(t)}`);
       step("values", "done", "renders OK with the chart");
     }
@@ -730,7 +794,7 @@ async function runXrayJob(
       ...(job.upgrade ? ["--reset-then-reuse-values"] : []),
       ...xrayHelmArgs(job, valuesFile),
     ];
-    const valuesYaml = xrayBaseValuesYaml(job, dbPassword);
+    const valuesYaml = xrayBaseValuesYaml(job, dbPassword, valkeyPassword, catalogDbPassword);
     log(`$ helm ${args.join(" ").replace(valuesFile || "\u0000", "<custom values>")}   # first -f (stdin):\n${valuesYaml}`);
     const r = await exec("helm", args, { timeoutMs: HELM_TIMEOUT_MS, env: helmEnv, input: valuesYaml });
     if (r.code !== 0) throw new Error(msg(r));
@@ -895,6 +959,17 @@ export function registerXrayRoutes(app) {
       database = { mode: dbMode, version: dbVersion, storage: dbStorage };
     }
 
+    // Optional Valkey: `valkey.enabled`, `global.valkey.password` and `valkeyPvcResizeAcknowledged` are added to the values.
+    const valkeyEnabled = req.body?.valkeyEnabled === true;
+    const valkeyPassword = valkeyEnabled ? String(req.body?.valkeyPassword ?? "") : "";
+    if (valkeyEnabled) {
+      const vErr = checkValkeyPassword(valkeyPassword);
+      if (vErr) return res.status(400).json({ error: vErr });
+    }
+    const valkey = valkeyEnabled ? { enabled: true } : null;
+
+    const catalogEnabled = req.body?.catalogEnabled === true;
+
     const registryUsername = String(req.body?.registryUsername ?? "").trim();
     const registryPassword = String(req.body?.registryPassword ?? "");
 
@@ -916,6 +991,43 @@ export function registerXrayRoutes(app) {
 
     // The mandatory part of the flow: a running Artifactory (and its keys) must already be in the namespace.
     if (target.problems.length) return res.status(409).json({ error: target.problems[0] });
+
+    if (valkey && target.valkey?.found) {
+      const names = [...target.valkey.statefulSets.map((s) => s.name), ...target.valkey.services].join(", ");
+      return res.status(409).json({
+        error: `Valkey is already ${target.valkey.running ? "running" : "present"} in ${ns} (${names}), so it cannot be enabled again. Untick "Enable Valkey" — the existing Valkey is left unchanged.`,
+      });
+    }
+
+    // Optional catalog: `catalog.enabled`, `catalog.jfrogUrl` (Artifactory's External IP) and `catalog.cache.enabled`.
+    let catalog = null;
+    let catalogDbPassword = "";
+    if (catalogEnabled) {
+      if (target.artifactory.urlKind !== "external" || !target.artifactory.jfrogUrl) {
+        return res.status(409).json({
+          error: `Enable Catalog needs Artifactory's External IP, and the Artifactory nginx Service in ${ns} has none yet. Wait until its External IP is assigned, then try again.`,
+        });
+      }
+      // The catalog database is created in the chart's bundled PostgreSQL only.
+      if (database.mode !== "builtin" || (target.releaseDatabase && target.releaseDatabase !== "builtin")) {
+        return res.status(409).json({
+          error: "Enable Catalog works with the chart's built-in PostgreSQL only; this Xray uses a different database.",
+        });
+      }
+      const existingPg = target.releaseDatabase === "builtin";
+      if (existingPg) {
+        // The catalog must use the password the bundled PostgreSQL already has.
+        catalogDbPassword = (await readBuiltinPostgresPassword(ns)) || "";
+        if (!catalogDbPassword) {
+          return res.status(409).json({
+            error: `Enable Catalog needs the built-in PostgreSQL password, but Secret ${XRAY_BUILTIN_PG_NAME} (key "password") in ${ns} could not be read.`,
+          });
+        }
+      } else {
+        catalogDbPassword = crypto.randomBytes(18).toString("hex"); // first install: choose it, and pin it on PostgreSQL too
+      }
+      catalog = { enabled: true, jfrogUrl: target.artifactory.jfrogUrl, pinPostgresPassword: !existingPg };
+    }
 
     if (
       database.mode === "dedicated" &&
@@ -1030,7 +1142,7 @@ export function registerXrayRoutes(app) {
       }
     }
 
-    const job = newXrayJob(ns, target, chart, { name: pullSecretName }, customValuesMeta, database, version);
+    const job = newXrayJob(ns, target, chart, { name: pullSecretName }, customValuesMeta, database, version, valkey, catalog);
     job.builtinUpgrade = builtinUpgrade;
     // Fire and forget; the client polls /api/provision/jobs/:id.
     runXrayJob(job, target, {
@@ -1039,6 +1151,8 @@ export function registerXrayRoutes(app) {
       registryPassword: target.pullSecretExists ? "" : registryPassword,
       customValues,
       dbPassword,
+      valkeyPassword,
+      catalogDbPassword,
       registryNote,
       dbNote,
     }).catch((e) => {

@@ -114,7 +114,8 @@ function keyNeeded(which) {
 /** Enable/disable inputs and the Provision button based on form + preflight state. */
 function syncForm() {
   const nsOk = NS_RE.test(els.ns.value) && els.ns.value.length <= 63 && !els.ns.value.startsWith("kube-");
-  const versionOk = VERSION_RE.test(els.version.value.trim());
+  const typedVersion = els.version.value.trim();
+  const versionOk = typedVersion === "" || VERSION_RE.test(typedVersion);
 
   const needMaster = keyNeeded("master");
   const needJoin = keyNeeded("join");
@@ -263,7 +264,7 @@ function applyDetectedVersion() {
   const typed = els.version.value.trim();
   if (!detected) setText(els.versionStatus, "");
   else if (typed === detected) setText(els.versionStatus, `Running version ${detected}, detected from the cluster.`, "ok-text");
-  else setText(els.versionStatus, `Running version is ${detected} — provisioning will change it${typed ? ` to ${typed}` : ""}.`, "warn-text");
+  else setText(els.versionStatus, `Running version is ${detected} — provisioning will change it${typed ? ` to ${typed}` : " to latest"}.`, "warn-text");
 }
 
 function renderTarget() {

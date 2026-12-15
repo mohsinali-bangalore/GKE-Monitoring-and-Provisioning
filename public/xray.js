@@ -63,6 +63,17 @@ const els = {
   dbStatus: $("xray-db-status"),
   dbSql: $("xray-db-sql"),
   showPw: $("xray-show-pw"),
+  valkeyEnable: $("xray-valkey-enable"),
+  valkeyNote: $("xray-valkey-note"),
+  valkeyGroup: $("xray-valkey-group"),
+  valkeyPassword: $("xray-valkey-password"),
+  valkeyGen: $("xray-valkey-gen"),
+  valkeyShow: $("xray-valkey-show"),
+  valkeyStatus: $("xray-valkey-status"),
+  catalogEnable: $("xray-catalog-enable"),
+  catalogNote: $("xray-catalog-note"),
+  catalogGroup: $("xray-catalog-group"),
+  catalogPreview: $("xray-catalog-preview"),
   valuesDetails: $("xray-values-details"),
   valuesFile: $("xray-values-file"),
   valuesText: $("xray-values-text"),
@@ -213,13 +224,81 @@ function syncForm() {
   if (existingOpt) existingOpt.disabled = lockedDb !== "external";
   els.dbPassword.placeholder = canReuseDbPassword ? "blank = reuse stored password" : "8+ characters";
 
+  // Valkey: optional; when enabled a password is required (it goes into global.valkey.password).
+  // A Valkey that already exists in the namespace is left as it is: the option is switched off and locked.
+  const existingValkey = target?.valkey?.found ? target.valkey : null;
+  if (existingValkey) els.valkeyEnable.checked = false;
+  const valkeyOn = els.valkeyEnable.checked;
+  els.valkeyGroup.hidden = !valkeyOn;
+  for (const el of [els.valkeyPassword, els.valkeyGen, els.valkeyShow]) el.disabled = running;
+  els.valkeyEnable.disabled = running || Boolean(existingValkey);
+  els.valkeyEnable.title = existingValkey ? "Valkey is already present in this namespace" : "";
+  els.valkeyNote.hidden = !existingValkey;
+  if (existingValkey) {
+    const sts = existingValkey.statefulSets.map((s) => `StatefulSet ${s.name}${s.ready ? ` (${s.ready} ready)` : ""}`);
+    const svc = existingValkey.services.map((s) => `Service ${s}`);
+    setText(
+      els.valkeyNote,
+      `Valkey is already ${existingValkey.running ? "running" : "present"} in ${els.ns.value.trim()} — ${[...sts, ...svc].join(", ")}. ` +
+        "It is left unchanged, so this option is off.",
+      "warn-text"
+    );
+  } else {
+    setText(els.valkeyNote, "");
+  }
+  const vpw = els.valkeyPassword.value;
+  const valkeyPwOk = vpw.length >= 8 && vpw.length <= 128 && !/\s/.test(vpw);
+  const valkeyOk = !valkeyOn || valkeyPwOk;
+  if (!valkeyOn) setText(els.valkeyStatus, "");
+  else if (vpw.length === 0) setText(els.valkeyStatus, "Enter a password (8+ characters, no spaces) or click Generate.");
+  else if (!valkeyPwOk) setText(els.valkeyStatus, "Password must be 8–128 characters with no spaces.", "err-text");
+  else setText(els.valkeyStatus, "Valkey will be enabled with this password.", "ok-text");
+
+  // Catalog: optional. catalog.jfrogUrl must be Artifactory's External IP, so the option is locked until one exists.
+  const catalogUrl = target?.artifactory?.urlKind === "external" ? target.artifactory.jfrogUrl : null;
+  // The catalog database lives in the chart's built-in PostgreSQL, so a dedicated / external database rules it out.
+  const catalogNeedsBuiltinDb = dedicated || Boolean(lockedDb && lockedDb !== "builtin");
+  const catalogNoIp = Boolean(target) && !catalogUrl;
+  const catalogBlocked = catalogNeedsBuiltinDb || catalogNoIp;
+  if (catalogBlocked) els.catalogEnable.checked = false;
+  const catalogOn = els.catalogEnable.checked;
+  els.catalogGroup.hidden = !catalogOn;
+  els.catalogEnable.disabled = running || catalogBlocked;
+  els.catalogEnable.title = catalogNeedsBuiltinDb
+    ? "Catalog needs the built-in PostgreSQL"
+    : catalogNoIp
+      ? "Artifactory has no External IP yet"
+      : "";
+  els.catalogNote.hidden = !catalogBlocked;
+  if (catalogNeedsBuiltinDb) {
+    setText(
+      els.catalogNote,
+      "Catalog works with the chart's built-in PostgreSQL only. Choose \"Built-in\" as the PostgreSQL database to use it.",
+      "warn-text"
+    );
+  } else if (catalogNoIp) {
+    setText(
+      els.catalogNote,
+      `Catalog needs Artifactory's External IP, and the nginx Service in ${els.ns.value.trim()} has none yet. ` +
+        "This option is off until an External IP is assigned.",
+      "warn-text"
+    );
+  } else {
+    setText(els.catalogNote, "");
+  }
+  if (catalogOn && catalogUrl) {
+    els.catalogPreview.textContent =
+      `catalog:\n  enabled: true\n  jfrogUrl: ${catalogUrl}\n  database:\n    password: "********"\n  cache:\n    enabled: true` +
+      (target?.releaseDatabase ? "" : '\npostgresql:\n  auth:\n    password: "********"');
+  }
+
   syncValuesUi();
   updateReleaseStatus();
 
   els.ns.disabled = running;
   els.version.disabled = running;
   els.submit.disabled =
-    running || !(nsOk && versionOk && target && toolsOk && artifactoryOk && chartOk && pullOk && dbOk && !valuesTooBig());
+    running || !(nsOk && versionOk && target && toolsOk && artifactoryOk && chartOk && pullOk && dbOk && valkeyOk && !valuesTooBig());
 }
 
 /** Status line about the Helm release (and a data-migration warning when switching to a dedicated DB). */
@@ -564,6 +643,9 @@ async function submit(ev) {
         dbVersion: dedicated ? els.dbVersion.value.trim() : "",
         dbStorage: dedicated ? els.dbStorage.value.trim() : "",
         dbPassword: dedicated ? els.dbPassword.value : "",
+        valkeyEnabled: els.valkeyEnable.checked,
+        valkeyPassword: els.valkeyEnable.checked ? els.valkeyPassword.value : "",
+        catalogEnabled: els.catalogEnable.checked,
         customValues: els.valuesText.value.trim() ? els.valuesText.value : "",
         customValuesName: valuesName,
         chartSource: els.chartSource.value,
@@ -577,6 +659,7 @@ async function submit(ev) {
     els.chartPass.value = "";
     els.regPass.value = "";
     els.dbPassword.value = "";
+    els.valkeyPassword.value = "";
     els.steps.hidden = false;
     els.log.hidden = false;
     els.log.textContent = "Started…";
@@ -686,6 +769,7 @@ function openDialog() {
   els.log.textContent = "";
   els.submit.textContent = "Provision Xray";
   els.dbPassword.type = "password";
+  els.valkeyPassword.type = "password";
   setText(els.nsStatus, "");
   setText(els.regTestStatus, "");
   setText(els.context, "Cluster context: …");
@@ -734,6 +818,19 @@ els.dbGen?.addEventListener("click", () => {
 els.showPw?.addEventListener("change", () => {
   els.dbPassword.type = els.showPw.checked ? "text" : "password";
 });
+els.valkeyEnable?.addEventListener("change", () => {
+  syncForm();
+  if (els.valkeyEnable.checked) els.valkeyPassword.focus();
+});
+els.valkeyPassword?.addEventListener("input", syncForm);
+els.valkeyGen?.addEventListener("click", () => {
+  els.valkeyPassword.value = randomHex(24);
+  syncForm();
+});
+els.valkeyShow?.addEventListener("change", () => {
+  els.valkeyPassword.type = els.valkeyShow.checked ? "text" : "password";
+});
+els.catalogEnable?.addEventListener("change", syncForm);
 els.valuesText?.addEventListener("input", () => {
   if (!els.valuesText.value.trim()) valuesName = "values.yaml";
   syncForm();
