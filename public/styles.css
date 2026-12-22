@@ -473,7 +473,8 @@ button[type="submit"]:hover {
 }
 
 .panel-enlarge,
-.panel-collapse {
+.panel-collapse,
+.panel-drag {
   flex-shrink: 0;
   width: 2.1rem;
   height: 2.1rem;
@@ -488,7 +489,8 @@ button[type="submit"]:hover {
 }
 
 .panel-enlarge:hover,
-.panel-collapse:hover {
+.panel-collapse:hover,
+.panel-drag:hover {
   color: var(--text);
   border-color: var(--primary-border);
 }
@@ -1512,4 +1514,201 @@ canvas {
   min-height: 0;
   max-height: 11rem;
   white-space: pre;
+}
+
+/* ---- Login page ---- */
+.login-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 24rem;
+  padding: 1.75rem 1.5rem 1.5rem;
+}
+
+.login-card h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.25rem;
+}
+
+.login-sub {
+  margin: 0 0 1.1rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.login-tabs {
+  display: flex;
+  gap: 0.35rem;
+  margin-bottom: 0.9rem;
+}
+
+.login-tabs button {
+  flex: 1;
+}
+
+.login-tabs button.active {
+  border-color: var(--accent);
+  color: var(--active-text);
+  background: var(--badge-bg);
+}
+
+.login-banner {
+  margin: 0 0 0.9rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+  line-height: 1.35;
+}
+
+.login-banner.err {
+  color: var(--danger);
+  border-color: var(--status-err-border);
+}
+
+.login-banner.ok {
+  color: var(--ok);
+  border-color: var(--status-ok-border);
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.login-form label {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.login-form input {
+  font: inherit;
+  padding: 0.5rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--field-bg);
+  color: var(--text);
+}
+
+.login-form input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-glow);
+}
+
+.login-hint {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.login-submit {
+  margin-top: 0.9rem;
+  padding: 0.55rem 0.85rem;
+}
+
+.login-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.login-switch {
+  margin: 1rem 0 0;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.login-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.login-link:hover {
+  color: var(--link-hover);
+}
+
+/* Signed-in user + log out, in the dashboard header */
+.session-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.session-box[hidden] {
+  display: none;
+}
+
+.session-user {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Rearrangeable panels ---- */
+.panel-drag {
+  cursor: grab;
+  width: 1.6rem;
+  background: transparent;
+  border-color: transparent;
+}
+
+.panel-drag:active {
+  cursor: grabbing;
+}
+
+.panel-drag:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.panel-dragging {
+  opacity: 0.45;
+}
+
+/* Where the dragged panel will land: a bar on the matching edge of the hovered panel. */
+.drop-before-x {
+  box-shadow: -5px 0 0 0 var(--accent), 0 12px 40px var(--shadow-card);
+}
+
+.drop-after-x {
+  box-shadow: 5px 0 0 0 var(--accent), 0 12px 40px var(--shadow-card);
+}
+
+.drop-before-y {
+  box-shadow: 0 -5px 0 0 var(--accent), 0 12px 40px var(--shadow-card);
+}
+
+.drop-after-y {
+  box-shadow: 0 5px 0 0 var(--accent), 0 12px 40px var(--shadow-card);
+}
+
+.reset-layout-btn[hidden] {
+  display: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }

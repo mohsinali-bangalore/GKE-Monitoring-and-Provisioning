@@ -86,6 +86,7 @@ Environment variables (all optional):
 | `POLL_MS` | `15000` (15s) | Initial poll interval (rounded to a **multiple of 5 seconds**, minimum **5s**, maximum **5m**) |
 | `MAX_SAMPLES` | `2000` | Max time-series points kept per series in memory |
 | `DEFAULT_NAMESPACE` | `default` | Namespace used until you pick another in the UI |
+| `GKE_CREDS_DIR` | `~/.gkeCreds` | Folder holding `gkeCreds.json` (see [Logging in](#logging-in)) |
 | `KUBECTL_LOGS_MAX_REQUESTS_ALL` | `64` | When streaming **all** container logs, passed to `kubectl logs --max-log-requests` (valid range: 6–256) |
 
 Example:
@@ -100,6 +101,25 @@ npm start
 The server uses your current **`KUBECONFIG`** / default context—the same as running `kubectl` in your shell.
 
 ---
+
+## Logging in
+
+The whole UI and API sit behind a login page. Credentials are kept **locally on your Mac**, not in a central store.
+
+- **Sign in** (first time): pick a username (3–32 letters, digits, `.`, `-`, `_`) and a password (8–128 characters), type it twice, and the account is created.
+- **Log in** (existing users): username + password are checked against the local file.
+- A user that is not in the file gets the banner **“User does not exists. Sign-In first...”**; a wrong password gets “Incorrect password.”
+- **Log out** is in the dashboard header, next to the signed-in username.
+
+**Where credentials live:** `~/.gkeCreds/gkeCreds.json` (hidden folder `0700`, file `0600`). Set `GKE_CREDS_DIR` to use another folder.
+
+```json
+{ "users": [ { "username": "mohsin", "password": { "algo": "scrypt", "salt": "…", "hash": "…" }, "createdAt": "…" } ] }
+```
+
+Passwords are stored as **salted scrypt hashes**, never as plain text, so the file is safe to leave on disk. To remove a user, delete their entry; to reset everything, delete the folder.
+
+Sessions are held in server memory (12 h, `HttpOnly` + `SameSite=Strict` cookie), so **restarting the server logs everybody out**. After 5 wrong passwords for a user from one address, that user is locked for 60 seconds.
 
 ## Using the dashboard
 
@@ -125,6 +145,14 @@ Use **5s / 10s / 15s / 30s / 60s / 120s** to control how often the server runs `
 - **Pods — CPU / memory**: Top pods in the namespace (by latest usage in the window).
 
 Click the **chevron** on any panel to minimize it to its header (click again to expand; the state is remembered in the browser, and data keeps updating while a panel is minimized). Click the **expand** icon on any panel for a larger view. Node chart legends show **truncated** names in the grid and **full** names when expanded.
+
+### Rearranging panels
+
+Every panel has a grip handle (⋮⋮) at the left of its header.
+
+- **Drag** the handle onto another panel. A blue bar shows where it will land: left or right of a half-width panel, above or below a full-width one.
+- **Keyboard:** focus a handle and press the arrow keys to move that panel one step earlier or later.
+- The order is saved in your browser (`localStorage`) and restored on reload. **Reset layout** appears in the header whenever the order differs from the default.
 
 ### Services
 
@@ -318,6 +346,10 @@ Kubernetes API (via your kubeconfig)
 
 | Method | Path | Purpose |
 |--------|------|---------|
+| `GET` | `/api/auth/me` | Signed-in username (401 if not logged in) |
+| `POST` | `/api/auth/signin` | Create an account (`{ "username", "password" }`) |
+| `POST` | `/api/auth/login` | Log in; 404 “User does not exists. Sign-In first...” / 401 wrong password |
+| `POST` | `/api/auth/logout` | End the session |
 | `GET` | `/api/health` | Poll status, active namespace |
 | `GET` | `/api/namespaces` | List namespace names |
 | `POST` | `/api/namespace` | Set active namespace (`{ "namespace": "…" }`) |
@@ -353,7 +385,7 @@ Static assets are served from `public/`.
 > **This tool runs `kubectl` with the permissions of whoever started the server.** Anyone who can reach the web UI can trigger the same operations (including **pod delete** and **log stream**) as that identity.
 
 - Run on **localhost** or bind behind a VPN / SSO reverse proxy for team use.
-- Do **not** expose port `3847` to the public internet without authentication.
+- The login page keeps casual visitors out, but it is a basic local login: the server listens on all interfaces and uses plain HTTP, so don't expose port `3847` beyond your own machine or trusted network.
 - Treat the UI like direct `kubectl` access from a shared workstation.
 
 ---

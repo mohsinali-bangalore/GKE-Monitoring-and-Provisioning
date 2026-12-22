@@ -5,3 +5,6 @@ node_modules/
 *.log
 npm-debug.log*
 logs/
+
+# local credential store (normally ~/.gkeCreds; this covers GKE_CREDS_DIR pointed into the project)
+.gkeCreds/

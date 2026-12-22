@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Log in — GKE Monitoring &amp; Provisioning</title>
+    <script>
+      /* Same saved theme as the dashboard (applied before first paint). */
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("gke-top-ui-theme") === "light" ? "light" : "dark";
+      } catch (e) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/login.js" type="module" defer></script>
+  </head>
+  <body class="login-page">
+    <main class="login-card card">
+      <h1>GKE Monitoring &amp; Provisioning</h1>
+      <p class="login-sub">Log in to continue.</p>
+
+      <div class="login-tabs" role="tablist" aria-label="Log in or sign in">
+        <button type="button" role="tab" id="tab-login" class="active" aria-selected="true" aria-controls="login-form">Log in</button>
+        <button type="button" role="tab" id="tab-signin" aria-selected="false" aria-controls="login-form">Sign in</button>
+      </div>
+
+      <div id="login-banner" class="login-banner" role="alert" hidden></div>
+
+      <form id="login-form" class="login-form" autocomplete="on" novalidate>
+        <label for="login-username">Username</label>
+        <input id="login-username" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="off" required />
+
+        <label for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" required />
+
+        <div id="login-confirm-group" hidden>
+          <label for="login-confirm">Confirm password</label>
+          <input id="login-confirm" name="confirm" type="password" autocomplete="new-password" />
+          <span class="login-hint">Username: 3–32 letters, digits, <code>.</code> <code>-</code> <code>_</code>. Password: at least 8 characters.</span>
+        </div>
+
+        <button type="submit" id="login-submit" class="login-submit">Log in</button>
+      </form>
+
+      <p class="login-switch">
+        <span id="login-switch-text">New here?</span>
+        <button type="button" id="login-switch-btn" class="login-link">Sign in to create an account</button>
+      </p>
+    </main>
+  </body>
+</html>
