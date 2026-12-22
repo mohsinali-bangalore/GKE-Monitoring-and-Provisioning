@@ -3,10 +3,12 @@
  *  - Each panel gets a grip handle at the left of its header. Drag it onto another panel; a bar shows
  *    where the panel will land (left/right of a half-width panel, above/below a full-width one).
  *  - Keyboard: focus a handle and press the arrow keys to move the panel one step earlier / later.
- *  - The order is remembered in localStorage. "Reset layout" (header) appears once the order was changed.
  * Panels are only moved in the DOM, so polling, charts and collapse state are untouched.
+ *
+ * The arrangement is part of the signed-in user's saved layout (profile-menu.js saves and restores it);
+ * this module exposes getLayout() / applyLayout() for that and fires "panel-layout-change" on every move.
  */
-const STORAGE_KEY = "gke-top-ui-panel-order";
+import { LAYOUT_CHANGE_EVENT, getCollapsedPanels, setCollapsedPanels } from "/panel-collapse.js";
 
 const GRIP = `<svg class="icon-grip" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>`;
 
@@ -14,30 +16,12 @@ const grid = document.querySelector("main.grid");
 const cards = () => [...grid.querySelectorAll(":scope > article.card[data-panel]")];
 const ids = () => cards().map((c) => c.dataset.panel);
 
-function loadOrder() {
-  try {
-    const v = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveOrder() {
-  try {
-    if (sameOrder(ids(), defaultOrder)) localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify(ids()));
-  } catch {
-    /* storage unavailable: the order just won't persist */
-  }
-  syncResetButton();
-}
-
-const sameOrder = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 let defaultOrder = [];
-let resetBtn = null;
 let live = null;
+
+const notify = () => document.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
 
 function titleOf(card) {
   return card.querySelector(".panel-head h2")?.textContent?.trim().replace(/\s+/g, " ") || "panel";
@@ -70,17 +54,13 @@ function announce(card) {
   live.textContent = `${titleOf(card)} moved to position ${list.indexOf(card) + 1} of ${list.length}`;
 }
 
-function syncResetButton() {
-  if (resetBtn) resetBtn.hidden = sameOrder(ids(), defaultOrder);
-}
-
 function clearMarks() {
   for (const c of grid.querySelectorAll("[class*='drop-']")) {
     c.classList.remove("drop-before-x", "drop-after-x", "drop-before-y", "drop-after-y");
   }
 }
 
-/** Which edge of `card` the pointer is closest to, as a CSS class suffix and a before/after flag. */
+/** Which edge of `card` the pointer is closest to: before/after, on the x or y axis. */
 function dropSpot(card, e) {
   const r = card.getBoundingClientRect();
   const fullWidth = r.width > grid.getBoundingClientRect().width * 0.75;
@@ -88,33 +68,37 @@ function dropSpot(card, e) {
   return { before: e.clientX < r.left + r.width / 2, axis: "x" };
 }
 
+/** The current arrangement: panel order plus the ids of minimized panels. */
+export function getLayout() {
+  return { order: ids(), collapsed: getCollapsedPanels() };
+}
+
+/** The built-in arrangement: original order, nothing minimized. */
+export function defaultLayout() {
+  return { order: [...defaultOrder], collapsed: [] };
+}
+
+/** Show a layout (e.g. one loaded from the profile). Unknown panel ids are ignored. */
+export function applyLayout(layout) {
+  applyOrder(Array.isArray(layout?.order) ? layout.order : defaultOrder);
+  setCollapsedPanels(Array.isArray(layout?.collapsed) ? layout.collapsed : []);
+  refreshCharts();
+  notify();
+}
+
+export function layoutsEqual(a, b) {
+  return sameList(a.order, b.order) && sameList([...a.collapsed].sort(), [...b.collapsed].sort());
+}
+
 function init() {
   if (!grid) return;
   defaultOrder = ids();
-  applyOrder(loadOrder());
 
   live = document.createElement("div");
   live.className = "sr-only";
   live.setAttribute("role", "status");
   live.setAttribute("aria-live", "polite");
   document.body.append(live);
-
-  // Reset button in the header, shown only when the order differs from the default.
-  const actions = document.querySelector(".header-actions");
-  if (actions) {
-    resetBtn = document.createElement("button");
-    resetBtn.type = "button";
-    resetBtn.className = "reset-layout-btn";
-    resetBtn.textContent = "Reset layout";
-    resetBtn.title = "Put the panels back in their original order";
-    resetBtn.addEventListener("click", () => {
-      applyOrder(defaultOrder);
-      saveOrder();
-      refreshCharts();
-    });
-    actions.prepend(resetBtn);
-  }
-  syncResetButton();
 
   let dragged = null;
 
@@ -158,14 +142,13 @@ function init() {
       if (!step) return;
       e.preventDefault();
       const list = cards();
-      const i = list.indexOf(card);
-      const target = list[i + step];
+      const target = list[list.indexOf(card) + step];
       if (!target) return;
       if (step < 0) grid.insertBefore(card, target);
       else grid.insertBefore(card, target.nextElementSibling);
       handle.focus();
-      saveOrder();
       refreshCharts();
+      notify();
       announce(card);
     });
   }
@@ -189,10 +172,17 @@ function init() {
     const { before } = dropSpot(target, e);
     grid.insertBefore(dragged, before ? target : target.nextElementSibling);
     clearMarks();
-    saveOrder();
     refreshCharts();
+    notify();
     announce(dragged);
   });
+}
+
+// Earlier versions remembered the order in the browser; the saved layout in the profile replaces it.
+try {
+  localStorage.removeItem("gke-top-ui-panel-order");
+} catch {
+  /* storage unavailable */
 }
 
 init();

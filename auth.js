@@ -163,7 +163,7 @@ function recordFailure(k) {
 const PUBLIC_PATHS = new Set(["/login.html", "/login.js", "/styles.css", "/favicon.ico"]);
 
 /** Reject cross-origin browser requests to the auth endpoints. */
-function sameOrigin(req, res, next) {
+export function sameOrigin(req, res, next) {
   const origin = req.get("origin");
   if (origin) {
     let host = "";

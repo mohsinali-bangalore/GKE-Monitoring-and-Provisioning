@@ -24,6 +24,7 @@
     <script src="/provision-services.js" type="module" defer></script>
     <script src="/panel-collapse.js" type="module" defer></script>
     <script src="/panel-reorder.js" type="module" defer></script>
+    <script src="/profile-menu.js" type="module" defer></script>
   </head>
   <body>
     <header class="header">
@@ -32,7 +33,35 @@
       </div>
       <div class="header-actions">
         <div class="session-box" id="session-box" hidden>
-          <span class="session-user" id="session-user"></span>
+          <div class="profile-wrap">
+            <button
+              type="button"
+              id="profile-toggle"
+              class="profile-toggle"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="profile-menu"
+              title="Profile"
+            >
+              <svg class="icon-user" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="8" r="4" />
+                <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" />
+              </svg>
+              <span class="session-user" id="session-user"></span>
+              <span class="unsaved-dot" id="profile-unsaved-dot" title="Unsaved layout changes" hidden></span>
+            </button>
+            <div class="profile-menu" id="profile-menu" role="group" aria-label="Profile" hidden>
+              <p class="profile-title">Profile · <strong id="profile-name"></strong></p>
+              <p class="profile-help muted">Your profile keeps the panel layout, namespace, polling frequency and time range.</p>
+              <p class="profile-state muted" id="profile-state"></p>
+              <div class="profile-actions">
+                <button type="button" id="profile-save" class="profile-primary">Save to profile</button>
+                <button type="button" id="profile-revert">Revert to saved</button>
+                <button type="button" id="profile-default">Reset panel layout to default</button>
+              </div>
+              <p class="profile-msg" id="profile-msg" role="status" aria-live="polite"></p>
+            </div>
+          </div>
           <button type="button" id="logout-btn" title="Log out">Log out</button>
         </div>
         <button
@@ -73,7 +102,7 @@
     <section class="controls card">
       <form id="ns-form" class="row ns-form-row">
         <label for="namespace">Namespace</label>
-        <select id="namespace" name="namespace" required aria-describedby="namespace-meta">
+        <select id="namespace" name="namespace" required autocomplete="off" aria-describedby="namespace-meta">
           <option value="">Loading namespaces…</option>
         </select>
         <span id="namespace-meta" class="namespace-meta" aria-live="polite" hidden></span>

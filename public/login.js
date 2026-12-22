@@ -4,8 +4,7 @@
  */
 const $ = (id) => document.getElementById(id);
 const els = {
-  tabLogin: $("tab-login"),
-  tabSignin: $("tab-signin"),
+  sub: $("login-sub"),
   banner: $("login-banner"),
   form: $("login-form"),
   username: $("login-username"),
@@ -16,6 +15,30 @@ const els = {
   switchText: $("login-switch-text"),
   switchBtn: $("login-switch-btn"),
 };
+
+/** Eye button on a password field: toggles between hidden dots and plain text. */
+function wirePasswordToggle(input) {
+  const btn = input.closest(".password-field")?.querySelector(".password-toggle");
+  if (!btn) return () => {};
+  const eye = btn.querySelector(".icon-eye");
+  const eyeOff = btn.querySelector(".icon-eye-off");
+  const show = (visible) => {
+    input.type = visible ? "text" : "password";
+    btn.setAttribute("aria-pressed", String(visible));
+    const label = visible ? "Hide password" : "Show password";
+    btn.setAttribute("aria-label", label);
+    btn.title = label;
+    eye.hidden = visible;
+    eyeOff.hidden = !visible;
+  };
+  // Keep focus (and the caret) in the field when the eye is clicked.
+  btn.addEventListener("mousedown", (e) => e.preventDefault());
+  btn.addEventListener("click", () => show(input.type === "password"));
+  return () => show(false);
+}
+
+const hidePassword = wirePasswordToggle(els.password);
+const hideConfirm = wirePasswordToggle(els.confirm);
 
 /** "login" | "signin" */
 let mode = "login";
@@ -31,13 +54,12 @@ function showBanner(text, kind = "err") {
 function setMode(next, { keepBanner = false } = {}) {
   mode = next;
   const signin = mode === "signin";
-  els.tabLogin.classList.toggle("active", !signin);
-  els.tabSignin.classList.toggle("active", signin);
-  els.tabLogin.setAttribute("aria-selected", String(!signin));
-  els.tabSignin.setAttribute("aria-selected", String(signin));
+  els.sub.textContent = signin ? "Create an account to continue." : "Log in to continue.";
   els.confirmGroup.hidden = !signin;
   els.confirm.required = signin;
   els.confirm.value = "";
+  hidePassword(); // never carry a revealed password over to the other mode
+  hideConfirm();
   els.password.autocomplete = signin ? "new-password" : "current-password";
   els.submit.textContent = signin ? "Sign in" : "Log in";
   els.switchText.textContent = signin ? "Already have an account?" : "New here?";
@@ -48,7 +70,7 @@ function setMode(next, { keepBanner = false } = {}) {
 function setBusy(on) {
   busy = on;
   els.submit.disabled = on;
-  for (const el of [els.username, els.password, els.confirm, els.tabLogin, els.tabSignin, els.switchBtn]) el.disabled = on;
+  for (const el of [els.username, els.password, els.confirm, els.switchBtn]) el.disabled = on;
 }
 
 async function post(url, body) {
@@ -116,8 +138,6 @@ async function submit(ev) {
 }
 
 els.form.addEventListener("submit", submit);
-els.tabLogin.addEventListener("click", () => setMode("login"));
-els.tabSignin.addEventListener("click", () => setMode("signin"));
 els.switchBtn.addEventListener("click", () => setMode(mode === "login" ? "signin" : "login"));
 
 setMode("login");

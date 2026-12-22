@@ -1541,22 +1541,6 @@ canvas {
   font-size: 0.9rem;
 }
 
-.login-tabs {
-  display: flex;
-  gap: 0.35rem;
-  margin-bottom: 0.9rem;
-}
-
-.login-tabs button {
-  flex: 1;
-}
-
-.login-tabs button.active {
-  border-color: var(--accent);
-  color: var(--active-text);
-  background: var(--badge-bg);
-}
-
 .login-banner {
   margin: 0 0 0.9rem;
   padding: 0.55rem 0.75rem;
@@ -1697,10 +1681,6 @@ canvas {
   box-shadow: 0 5px 0 0 var(--accent), 0 12px 40px var(--shadow-card);
 }
 
-.reset-layout-btn[hidden] {
-  display: none;
-}
-
 .sr-only {
   position: absolute;
   width: 1px;
@@ -1711,4 +1691,159 @@ canvas {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+}
+
+/* ---- Profile menu (saved layout) ---- */
+.profile-wrap {
+  position: relative;
+}
+
+.profile-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  max-width: 14rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.profile-toggle:hover,
+.profile-toggle[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.profile-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-glow);
+  border-color: var(--accent);
+}
+
+.profile-toggle .session-user {
+  color: var(--text);
+}
+
+.unsaved-dot {
+  flex-shrink: 0;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.unsaved-dot[hidden] {
+  display: none;
+}
+
+.profile-menu {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 30;
+  width: 19rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 12px 40px var(--shadow-card);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.profile-menu[hidden] {
+  display: none;
+}
+
+.profile-title {
+  margin: 0 0 0.25rem;
+  color: var(--heading);
+}
+
+.profile-help {
+  margin: 0 0 0.4rem;
+}
+
+.profile-state {
+  margin: 0 0 0.65rem;
+}
+
+.profile-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.profile-actions button {
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+}
+
+.profile-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.profile-msg {
+  margin: 0.55rem 0 0;
+  min-height: 1.1em;
+  color: var(--muted);
+}
+
+.profile-msg.ok {
+  color: var(--ok);
+}
+
+.profile-msg.err {
+  color: var(--danger);
+}
+
+/* Show / hide password (eye button inside the field) */
+.password-field {
+  position: relative;
+  display: flex;
+}
+
+.password-field input {
+  flex: 1;
+  min-width: 0;
+  padding-right: 2.6rem;
+}
+
+/* Edge/IE add their own reveal icon to password fields; ours replaces it. */
+.password-field input::-ms-reveal,
+.password-field input::-ms-clear {
+  display: none;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 0.35rem;
+  transform: translateY(-50%);
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.password-toggle:hover {
+  color: var(--text);
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.password-toggle svg[hidden] {
+  display: none;
 }

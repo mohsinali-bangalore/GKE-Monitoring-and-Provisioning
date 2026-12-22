@@ -106,36 +106,89 @@ function nodeLegendText(dataset, chart) {
 }
 
 /**
- * Legend focus: canvas → label of the one series the user isolated by clicking its legend entry.
- * Absent = all series visible. Remembered by label so it survives every polling refresh
+ * Legend selection: canvas -> labels of the series the user picked by clicking legend entries.
+ * Absent / empty = all series visible. Clicking an entry adds it to the selection (the first click shows only that
+ * series), clicking a selected entry removes it, and removing the last one shows everything again.
+ * Double-clicking the legend clears the selection. Remembered by label so it survives every polling refresh
  * (each refresh builds brand-new dataset objects, which would otherwise reset Chart.js' hidden state).
  */
 const legendFocus = new Map();
 
-/** Hide every series except the focused one (no-op when nothing is focused). */
+/** Show only the selected series (no-op when nothing is selected). */
 function applyLegendFocus(canvas, chart, datasets) {
-  let focus = legendFocus.get(canvas);
-  if (focus != null && !datasets.some((d) => d.label === focus)) {
-    // The focused series is gone (e.g. pod deleted): fall back to showing everything.
-    legendFocus.delete(canvas);
-    focus = null;
+  let picked = legendFocus.get(canvas);
+  if (picked) {
+    // Series that are gone (e.g. pod deleted) drop out of the selection; none left means show everything.
+    const present = new Set(datasets.map((d) => d.label));
+    for (const label of [...picked]) if (!present.has(label)) picked.delete(label);
+    if (picked.size === 0) {
+      legendFocus.delete(canvas);
+      picked = null;
+    }
   }
   datasets.forEach((ds, i) => {
-    ds.hidden = focus != null && ds.label !== focus;
+    ds.hidden = picked != null && !picked.has(ds.label);
     if (chart) chart.getDatasetMeta(i).hidden = null; // let ds.hidden decide
   });
 }
 
-/** Click a legend entry → show only that series; click it again → show all. */
+/** Click a legend entry -> add it to / remove it from the selection. */
 function onLegendClick(_event, item, legend) {
   const chart = legend.chart;
   const ds = chart.data.datasets[item.datasetIndex];
   if (!ds) return;
   const canvas = chart.canvas;
-  if (legendFocus.get(canvas) === ds.label) legendFocus.delete(canvas);
-  else legendFocus.set(canvas, ds.label);
+  const picked = legendFocus.get(canvas) ?? new Set();
+  if (picked.has(ds.label)) picked.delete(ds.label);
+  else picked.add(ds.label);
+  if (picked.size) legendFocus.set(canvas, picked);
+  else legendFocus.delete(canvas);
   applyLegendFocus(canvas, chart, chart.data.datasets);
   chart.update();
+}
+
+/** Small note in the corner of a filtered chart: how many series are shown and how to get them all back. */
+const legendSelectionNote = {
+  id: "legendSelectionNote",
+  afterDraw(chart) {
+    const picked = legendFocus.get(chart.canvas);
+    if (!picked?.size) return;
+    const { ctx, chartArea } = chart;
+    const total = chart.data.datasets.length;
+    const text = `${picked.size} of ${total} shown · double-click the legend to show all`;
+    ctx.save();
+    ctx.font = "10px sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = chartLegendColor();
+    ctx.globalAlpha = 0.85;
+    ctx.fillText(text, chartArea.right - 4, chartArea.top + 2);
+    ctx.restore();
+  },
+};
+
+const legendResetWired = new WeakSet();
+
+/** Create a line chart with the legend selection note, and wire "double-click the legend = show all". */
+function createLineChart(ctx, config) {
+  const chart = new Chart(ctx, { ...config, plugins: [legendSelectionNote] });
+  const canvas = chart.canvas;
+  if (!legendResetWired.has(canvas)) {
+    legendResetWired.add(canvas);
+    canvas.addEventListener("dblclick", (e) => {
+      const c = Chart.getChart(canvas);
+      const lg = c?.legend;
+      if (!lg || !legendFocus.has(canvas)) return;
+      const r = canvas.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      if (x < lg.left || x > lg.right || y < lg.top || y > lg.bottom) return;
+      legendFocus.delete(canvas);
+      applyLegendFocus(canvas, c, c.data.datasets);
+      c.update();
+    });
+  }
+  return chart;
 }
 
 function chartDefaults() {
@@ -273,7 +326,7 @@ function ensureNodeChart(ctx, prev, labels, datasets, yAxisTitle) {
     return prev;
   }
   applyLegendFocus(ctx, null, datasets);
-  return new Chart(ctx, {
+  return createLineChart(ctx, {
     type: "line",
     data: { labels, datasets },
     options,
@@ -290,7 +343,7 @@ function ensureChart(ctx, prev, labels, datasets) {
     return prev;
   }
   applyLegendFocus(ctx, null, datasets);
-  return new Chart(ctx, {
+  return createLineChart(ctx, {
     type: "line",
     data: { labels, datasets },
     options: chartDefaults(),
@@ -329,6 +382,21 @@ document.addEventListener("theme:change", rethemeCharts);
 let currentRange = "15m";
 let currentNamespace = "default";
 let currentPollMs = 15000;
+
+/** Fired on `document` whenever namespace, polling frequency or time range changes (the profile menu listens). */
+export const VIEW_SETTINGS_EVENT = "view-settings-change";
+const RANGES = ["5m", "15m", "30m", "1h", "4h"];
+const notifyViewSettings = () => document.dispatchEvent(new Event(VIEW_SETTINGS_EVENT));
+
+/**
+ * The signed-in user's saved profile, fetched as soon as the page starts (null if none / not reachable).
+ * boot() applies its settings before the first load, and profile-menu.js applies its layout.
+ */
+export const profilePromise = fetch("/api/profile")
+  .then((r) => (r.ok ? r.json() : null))
+  .catch(() => null);
+/** Set when the saved settings could not all be restored at startup (shown in the profile menu). */
+export let startupRestoreError = null;
 /** @type {ReturnType<typeof setInterval> | null} */
 let uiRefreshTimer = null;
 
@@ -438,11 +506,13 @@ async function refreshHealth() {
     const r = await fetch("/api/health");
     const h = await r.json();
     setStatus(el, h);
+    const before = `${currentNamespace}|${currentPollMs}`;
     if (h.activeNamespace) currentNamespace = h.activeNamespace;
     if (h.pollMs) {
       currentPollMs = h.pollMs;
       syncPollUiActive(currentPollMs);
     }
+    if (before !== `${currentNamespace}|${currentPollMs}`) notifyViewSettings();
     const sel = document.getElementById("namespace");
     if (sel && !sel.dataset.touched && h.activeNamespace) {
       sel.value = h.activeNamespace;
@@ -468,6 +538,7 @@ async function applyNamespace(ns) {
   }
   const j = await r.json();
   currentNamespace = j.namespace;
+  notifyViewSettings();
 }
 
 async function loadSeries() {
@@ -1408,6 +1479,7 @@ async function applyPollInterval(pollSeconds) {
   currentPollMs = j.pollMs;
   syncPollUiActive(currentPollMs);
   startUiRefresh(currentPollMs);
+  notifyViewSettings();
   return j;
 }
 
@@ -1418,8 +1490,48 @@ function wireRange() {
     currentRange = btn.dataset.range;
     document.querySelectorAll("#range-group button").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
+    notifyViewSettings();
     redraw().catch((err) => console.error(err));
   });
+}
+
+/** The view settings a profile stores: active namespace, polling frequency in seconds, chart time range. */
+export function getViewSettings() {
+  return { namespace: currentNamespace, pollSeconds: Math.round(currentPollMs / 1000), range: currentRange };
+}
+
+/** Switch to the given settings (any missing or invalid part is left as it is) and refresh the dashboard. */
+export async function applyViewSettings(settings) {
+  if (RANGES.includes(settings?.range)) {
+    currentRange = settings.range;
+    document.querySelectorAll("#range-group button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.range === currentRange);
+    });
+  }
+  const pollSeconds = Number(settings?.pollSeconds);
+  if (Number.isFinite(pollSeconds) && pollSeconds >= 5 && pollSeconds * 1000 !== currentPollMs) {
+    await applyPollInterval(pollSeconds);
+  }
+  if (settings?.namespace && settings.namespace !== currentNamespace) {
+    await applyNamespace(settings.namespace);
+    const sel = document.getElementById("namespace");
+    if (sel) sel.dataset.touched = "";
+    await loadNamespaces().catch(() => {}); // refills the list and selects the active namespace
+    if (sel && sel.value !== settings.namespace) {
+      // The namespace list could not be loaded (or does not contain it): still show what is active.
+      if (![...sel.options].some((o) => o.value === settings.namespace)) {
+        const o = document.createElement("option");
+        o.value = settings.namespace;
+        o.textContent = settings.namespace;
+        sel.appendChild(o);
+      }
+      sel.value = settings.namespace;
+      updateNamespaceMeta(settings.namespace);
+    }
+  }
+  await redraw();
+  await refreshHealth();
+  notifyViewSettings();
 }
 
 function wirePollInterval() {
@@ -1591,7 +1703,31 @@ function wireProvisionDone() {
   });
 }
 
+/**
+ * Put the saved namespace, polling frequency and time range in place before anything is loaded. The namespace and
+ * polling frequency live on the server for the whole app, so without this the first load would still show whatever
+ * the previous user left behind and only switch afterwards.
+ */
+async function restoreSavedSettings() {
+  const settings = (await profilePromise)?.settings;
+  if (!settings) return;
+  if (RANGES.includes(settings.range)) {
+    currentRange = settings.range;
+    document.querySelectorAll("#range-group button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.range === currentRange);
+    });
+  }
+  const pollSeconds = Number(settings.pollSeconds);
+  if (Number.isFinite(pollSeconds) && pollSeconds >= 5) await applyPollInterval(pollSeconds);
+  if (settings.namespace) await applyNamespace(settings.namespace);
+}
+
 async function boot() {
+  try {
+    await restoreSavedSettings();
+  } catch (e) {
+    startupRestoreError = e;
+  }
   wireProvisionDone();
   wireRange();
   wirePollInterval();
@@ -1621,4 +1757,5 @@ async function boot() {
   }, 60000);
 }
 
-boot();
+/** Resolves once the first load (namespaces, health, charts) has finished. */
+export const appReady = boot();

@@ -106,6 +106,7 @@ The server uses your current **`KUBECONFIG`** / default context—the same as ru
 
 The whole UI and API sit behind a login page. Credentials are kept **locally on your Mac**, not in a central store.
 
+- Every password field has an **eye button**: click it to show the password as plain text, click again to hide it. It always starts hidden.
 - **Sign in** (first time): pick a username (3–32 letters, digits, `.`, `-`, `_`) and a password (8–128 characters), type it twice, and the account is created.
 - **Log in** (existing users): username + password are checked against the local file.
 - A user that is not in the file gets the banner **“User does not exists. Sign-In first...”**; a wrong password gets “Incorrect password.”
@@ -144,7 +145,9 @@ Use **5s / 10s / 15s / 30s / 60s / 120s** to control how often the server runs `
 - **Nodes — CPU / memory**: One line per node. Tooltips show millicores or MiB and **% of allocatable** when available.
 - **Pods — CPU / memory**: Top pods in the namespace (by latest usage in the window).
 
-Click the **chevron** on any panel to minimize it to its header (click again to expand; the state is remembered in the browser, and data keeps updating while a panel is minimized). Click the **expand** icon on any panel for a larger view. Node chart legends show **truncated** names in the grid and **full** names when expanded.
+**Filtering series:** click legend entries to pick which series to show. The first click shows only that series; each further click **adds** another (or removes it if already picked), so you can compare any combination. Removing the last pick, or **double-clicking the legend**, shows everything again. The pick survives refreshes, and a note in the chart corner shows how many series are shown.
+
+Click the **chevron** on any panel to minimize it to its header (click again to expand; whether it stays minimized is part of your [saved layout](#your-profile-a-saved-layout-per-user), and data keeps updating while a panel is minimized). Click the **expand** icon on any panel for a larger view. Node chart legends show **truncated** names in the grid and **full** names when expanded.
 
 ### Rearranging panels
 
@@ -152,7 +155,25 @@ Every panel has a grip handle (⋮⋮) at the left of its header.
 
 - **Drag** the handle onto another panel. A blue bar shows where it will land: left or right of a half-width panel, above or below a full-width one.
 - **Keyboard:** focus a handle and press the arrow keys to move that panel one step earlier or later.
-- The order is saved in your browser (`localStorage`) and restored on reload. **Reset layout** appears in the header whenever the order differs from the default.
+- Changes apply immediately, but are only kept once you save them to your profile (next section).
+
+#### Your profile: saved layout and settings per user
+
+Click your **username** in the header to open your profile. It keeps, per user:
+
+- the **panel layout**: order and which panels are minimized
+- the **namespace** you are looking at
+- the **polling frequency**
+- the **time range** of the charts
+
+**Save to profile** stores all of these in *your* profile. They are restored every time you log in, on any browser that reaches this server.
+
+- A small amber dot on your username means you have **unsaved changes**. Reloading drops them and shows your saved profile again.
+- **Revert to saved** undoes unsaved changes (layout and settings). **Reset panel layout to default** shows the original panel arrangement (choose Save if you want to keep that).
+- Each user has their own profile; one user's changes never affect another's. Until you save one, you get the defaults.
+- The namespace and polling frequency are **server-wide** (the server polls one namespace at one interval), so restoring a profile switches them for the whole app, not just your tab. If a saved namespace is no longer accepted, the rest of the profile is still restored and the menu says what was skipped.
+
+Profiles live in `~/.gkeCreds/gkeProfiles.json` (next to `gkeCreds.json`, file mode `0600`), keyed by lower-case username, so they never touch the password file. Layouts saved by earlier versions in the browser are not migrated; profiles saved with only a layout still load.
 
 ### Services
 
@@ -350,6 +371,8 @@ Kubernetes API (via your kubeconfig)
 | `POST` | `/api/auth/signin` | Create an account (`{ "username", "password" }`) |
 | `POST` | `/api/auth/login` | Log in; 404 “User does not exists. Sign-In first...” / 401 wrong password |
 | `POST` | `/api/auth/logout` | End the session |
+| `GET` | `/api/profile` | Signed-in user's profile: `{ username, layout, settings, savedAt }` (`null` until saved) |
+| `PUT` | `/api/profile` | Save the profile: `{ "layout": { "order": [...], "collapsed": [...] }, "settings": { "namespace": "…", "pollSeconds": 15, "range": "15m" } }` |
 | `GET` | `/api/health` | Poll status, active namespace |
 | `GET` | `/api/namespaces` | List namespace names |
 | `POST` | `/api/namespace` | Set active namespace (`{ "namespace": "…" }`) |

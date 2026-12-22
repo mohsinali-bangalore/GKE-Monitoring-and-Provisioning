@@ -3,6 +3,7 @@ import { spawn } from "child_process";
 import path from "path";
 import { fileURLToPath } from "url";
 import { registerAuth } from "./auth.js";
+import { registerProfile } from "./profile.js";
 import { registerProvisionRoutes } from "./provision.js";
 import { registerXrayRoutes } from "./xray.js";
 import { parseTopContainers, buildContainerRows } from "./containers.js";
@@ -487,6 +488,7 @@ for (const method of ["get", "post", "put", "patch", "delete"]) {
 }
 app.use(express.json({ limit: "1mb" }));
 registerAuth(app); // login gate: must come before the static files and every other route
+registerProfile(app); // per-user saved dashboard layout
 app.use(express.static(path.join(__dirname, "public")));
 registerProvisionRoutes(app);
 registerXrayRoutes(app);
