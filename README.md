@@ -2,7 +2,7 @@
 
 A lightweight web dashboard for **Google Kubernetes Engine (GKE)** and any cluster reachable via `kubectl`. It polls the API server on a schedule, keeps recent samples **in memory**, and renders live **CPU / memory** charts plus namespace-scoped **kubectl** views—without installing Prometheus or a metrics stack beyond what you already use for `kubectl top`.
 
-**Repository:** [mohsinali-bangalore/GKE-kubectl_top-live_charts](https://github.com/mohsinali-bangalore/GKE-kubectl_top-live_charts)
+**Repository:** [mohsinali-bangalore/GKE-Monitoring-and-Provisioning](https://github.com/mohsinali-bangalore/GKE-Monitoring-and-Provisioning)
 
 ---
 
@@ -48,8 +48,8 @@ kubectl get namespaces
 ## Quick start
 
 ```bash
-git clone https://github.com/mohsinali-bangalore/GKE-kubectl_top-live_charts.git
-cd GKE-kubectl_top-live_charts
+git clone https://github.com/mohsinali-bangalore/GKE-Monitoring-and-Provisioning.git
+cd GKE-Monitoring-and-Provisioning
 
 npm install
 npm start
