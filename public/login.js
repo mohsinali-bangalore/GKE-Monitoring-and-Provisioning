@@ -9,6 +9,7 @@ const els = {
   form: $("login-form"),
   username: $("login-username"),
   password: $("login-password"),
+  rules: $("login-rules"),
   confirmGroup: $("login-confirm-group"),
   confirm: $("login-confirm"),
   submit: $("login-submit"),
@@ -40,6 +41,25 @@ function wirePasswordToggle(input) {
 const hidePassword = wirePasswordToggle(els.password);
 const hideConfirm = wirePasswordToggle(els.confirm);
 
+/** Same policy as auth.js (passwordProblems): >= 8 chars, an uppercase letter and a special character. */
+const PASSWORD_RULES_TEXT = "Password must be at least 8 characters and include an uppercase letter and a special character (e.g. ! @ # $ %).";
+function passwordProblems(pw) {
+  const problems = [];
+  if (pw.length < 8) problems.push("length");
+  if (!/\p{Lu}/u.test(pw)) problems.push("uppercase");
+  if (!/[^\p{L}\p{N}\s]/u.test(pw)) problems.push("special");
+  return problems;
+}
+
+/** Live checklist under the password field (sign-in mode only): each rule turns into a tick once it is met. */
+function renderRules() {
+  const unmet = new Set(passwordProblems(els.password.value));
+  for (const li of els.rules.querySelectorAll("li")) {
+    li.classList.toggle("met", !unmet.has(li.dataset.rule));
+  }
+}
+els.password.addEventListener("input", renderRules);
+
 /** "login" | "signin" */
 let mode = "login";
 let busy = false;
@@ -56,6 +76,8 @@ function setMode(next, { keepBanner = false } = {}) {
   const signin = mode === "signin";
   els.sub.textContent = signin ? "Create an account to continue." : "Log in to continue.";
   els.confirmGroup.hidden = !signin;
+  els.rules.hidden = !signin;
+  renderRules();
   els.confirm.required = signin;
   els.confirm.value = "";
   hidePassword(); // never carry a revealed password over to the other mode
@@ -95,6 +117,11 @@ async function submit(ev) {
   }
 
   if (mode === "signin") {
+    if (passwordProblems(password).length) {
+      showBanner(PASSWORD_RULES_TEXT);
+      els.password.focus();
+      return;
+    }
     if (password !== els.confirm.value) {
       showBanner("The two passwords do not match.");
       return;

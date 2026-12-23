@@ -22,6 +22,8 @@
     <script src="/provision.js" type="module" defer></script>
     <script src="/xray.js" type="module" defer></script>
     <script src="/provision-services.js" type="module" defer></script>
+    <script src="/port-forward.js" type="module" defer></script>
+    <script src="/rabbitmq-queues.js" type="module" defer></script>
     <script src="/panel-collapse.js" type="module" defer></script>
     <script src="/panel-reorder.js" type="module" defer></script>
     <script src="/profile-menu.js" type="module" defer></script>
@@ -54,6 +56,11 @@
               <p class="profile-title">Profile · <strong id="profile-name"></strong></p>
               <p class="profile-help muted">Your profile keeps the panel layout, namespace, polling frequency and time range.</p>
               <p class="profile-state muted" id="profile-state"></p>
+              <details class="profile-filter" id="profile-filter">
+                <summary>Filter panels <span class="profile-filter-count" id="profile-filter-count"></span></summary>
+                <ul class="profile-filter-list" id="profile-filter-list"></ul>
+                <p class="profile-filter-note muted">Choose which panels appear on the dashboard. At least one panel stays visible.</p>
+              </details>
               <div class="profile-actions">
                 <button type="button" id="profile-save" class="profile-primary">Save to profile</button>
                 <button type="button" id="profile-revert">Revert to saved</button>
@@ -212,6 +219,10 @@
         <p class="copy-hint muted">Select any text below to copy, or use Copy all.</p>
         <div id="panel-body-services" class="panel-body">
           <pre id="services-output" class="kubectl-output copyable-output services-output" tabindex="0" aria-label="kubectl get services output">—</pre>
+          <div id="pf-active" class="pf-active" hidden>
+            <div class="pf-active-title">Exposed services (kubectl port-forward)</div>
+            <ul id="pf-active-list" class="pf-active-list"></ul>
+          </div>
         </div>
       </article>
       <article class="card pod-table-card chart-span-full zoomable-card" data-panel="pod-table">
@@ -239,6 +250,45 @@
                 </tr>
               </thead>
               <tbody id="pod-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </article>
+      <article class="card rmq-card chart-span-full zoomable-card" data-panel="rabbitmq-queues">
+        <div class="panel-head rmq-panel-head">
+          <div class="panel-head-main">
+            <h2>RabbitMQ Queues</h2>
+            <p class="rmq-meta muted" id="rmq-meta"></p>
+          </div>
+          <div class="panel-head-actions">
+            <button type="button" id="rmq-refresh" class="copy-output-btn" title="Query RabbitMQ now">Refresh</button>
+            <button type="button" class="panel-enlarge" title="Enlarge" aria-label="Enlarge RabbitMQ queues">
+              <svg class="icon-enlarge" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="panel-body-rabbitmq-queues" class="panel-body">
+          <div class="rmq-controls">
+            <input type="search" id="rmq-filter" class="rmq-filter" placeholder="Filter by queue or vhost…" aria-label="Filter queues" autocomplete="off" spellcheck="false" />
+            <label class="rmq-check"><input type="checkbox" id="rmq-hide-idle" /> Hide idle queues (no messages, no consumers)</label>
+            <span class="rmq-summary muted" id="rmq-summary"></span>
+          </div>
+          <p id="rmq-message" class="rmq-message muted" hidden></p>
+          <div class="table-wrap" id="rmq-table-wrap">
+            <table class="pod-table rmq-table" aria-label="RabbitMQ queues">
+              <thead>
+                <tr>
+                  <th scope="col" data-sort="name" aria-sort="none"><button type="button" class="rmq-sort">Queue</button></th>
+                  <th scope="col" data-sort="vhost" aria-sort="none"><button type="button" class="rmq-sort">VHost</button></th>
+                  <th scope="col" data-sort="messages" class="rmq-num" aria-sort="none"><button type="button" class="rmq-sort">Messages</button></th>
+                  <th scope="col" data-sort="messages_ready" class="rmq-num" aria-sort="none"><button type="button" class="rmq-sort">Ready</button></th>
+                  <th scope="col" data-sort="messages_unacknowledged" class="rmq-num" aria-sort="none"><button type="button" class="rmq-sort">Unacked</button></th>
+                  <th scope="col" data-sort="consumers" class="rmq-num" aria-sort="none"><button type="button" class="rmq-sort">Consumers</button></th>
+                </tr>
+              </thead>
+              <tbody id="rmq-body"></tbody>
             </table>
           </div>
         </div>
@@ -372,6 +422,30 @@
       </div>
     </div>
 
+    <div id="modal-pf-backdrop" class="kubectl-modal-backdrop" hidden>
+      <div class="kubectl-modal-dialog card kubectl-modal-choose" role="dialog" aria-modal="true" aria-labelledby="pf-title">
+        <div class="kubectl-modal-toolbar">
+          <h2 id="pf-title" class="kubectl-modal-title">Expose service</h2>
+          <button type="button" class="kubectl-modal-close" id="pf-close-x" aria-label="Close">×</button>
+        </div>
+        <p class="muted pf-lead" id="pf-lead"></p>
+        <form id="pf-form" class="pf-form" autocomplete="off">
+          <label for="pf-service-port">Service port</label>
+          <select id="pf-service-port" class="provision-select"></select>
+          <label for="pf-local-port">Local port (127.0.0.1)</label>
+          <input id="pf-local-port" type="number" min="1024" max="65535" step="1" required />
+          <p class="pf-command-label muted">Command that will run on the server:</p>
+          <pre id="pf-command" class="pf-command"></pre>
+          <p id="pf-error" class="provision-error" role="alert" hidden></p>
+          <p id="pf-note" class="muted pf-note" hidden></p>
+          <div class="pf-actions">
+            <button type="button" id="pf-cancel">Cancel</button>
+            <button type="submit" id="pf-start" class="logs-start-btn">Expose &amp; open</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <div id="modal-provision-services-backdrop" class="kubectl-modal-backdrop" hidden>
       <div class="kubectl-modal-dialog card kubectl-modal-choose" role="dialog" aria-modal="true" aria-labelledby="provision-services-title">
         <div class="kubectl-modal-toolbar">
@@ -413,9 +487,16 @@
               <span id="provision-ns-status" class="logs-hint muted"></span>
             </div>
             <div class="logs-control-group">
-              <label for="provision-version">Artifactory version</label>
-              <input id="provision-version" name="version" type="text" placeholder="blank = latest" spellcheck="false" />
-              <span class="logs-hint muted">Sets the image tag (<code>artifactory.image.tag</code>)</span>
+              <label for="provision-version-select">Artifactory version</label>
+              <div class="version-picker">
+                <select id="provision-version-select" class="provision-select" aria-describedby="provision-version-status"></select>
+                <button type="button" id="provision-version-refresh" class="version-refresh" title="Refresh the list from the Helm repo (helm repo update)" aria-label="Refresh Artifactory versions">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5" /></svg>
+                </button>
+              </div>
+              <!-- Fallback when no Helm repo list is available (credentials mode, or the search failed): type a version. -->
+              <input id="provision-version" name="version" type="text" placeholder="blank = latest" spellcheck="false" hidden />
+              <span class="logs-hint muted">Sets the image tag (<code>artifactory.image.tag</code>). Versions come from <code>helm search repo &lt;repo&gt;/artifactory -l</code> (APP VERSION).</span>
               <span id="provision-version-status" class="logs-hint muted"></span>
             </div>
           </div>

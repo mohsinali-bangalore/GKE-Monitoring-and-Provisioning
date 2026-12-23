@@ -107,7 +107,7 @@ The server uses your current **`KUBECONFIG`** / default context—the same as ru
 The whole UI and API sit behind a login page. Credentials are kept **locally on your Mac**, not in a central store.
 
 - Every password field has an **eye button**: click it to show the password as plain text, click again to hide it. It always starts hidden.
-- **Sign in** (first time): pick a username (3–32 letters, digits, `.`, `-`, `_`) and a password (8–128 characters), type it twice, and the account is created.
+- **Sign in** (first time): pick a username (3–32 letters, digits, `.`, `-`, `_`) and a password, type it twice, and the account is created. The password must be **8–128 characters with at least one uppercase letter and one special character** (anything that is not a letter, digit or space, e.g. `! @ # $ %`); a checklist under the field ticks off each rule as you type, and the server enforces the same rules. The rules apply to new accounts only; existing accounts keep logging in with the password they already have.
 - **Log in** (existing users): username + password are checked against the local file.
 - A user that is not in the file gets the banner **“User does not exists. Sign-In first...”**; a wrong password gets “Incorrect password.”
 - **Log out** is in the dashboard header, next to the signed-in username.
@@ -161,15 +161,16 @@ Every panel has a grip handle (⋮⋮) at the left of its header.
 
 Click your **username** in the header to open your profile. It keeps, per user:
 
-- the **panel layout**: order and which panels are minimized
+- the **panel layout**: order, which panels are minimized, and which panels are shown at all (**Filter panels**, below)
 - the **namespace** you are looking at
 - the **polling frequency**
 - the **time range** of the charts
 
 **Save to profile** stores all of these in *your* profile. They are restored every time you log in, on any browser that reaches this server.
 
+- **Filter panels** (in the same menu) has a checkbox for each of the six panels. Untick a panel to hide it from the dashboard and tick it again to bring it back. At least one panel always stays visible. Hidden panels keep collecting data in the background, so nothing is missing when you show them again. The choice is saved with **Save to profile** like the rest.
 - A small amber dot on your username means you have **unsaved changes**. Reloading drops them and shows your saved profile again.
-- **Revert to saved** undoes unsaved changes (layout and settings). **Reset panel layout to default** shows the original panel arrangement (choose Save if you want to keep that).
+- **Revert to saved** undoes unsaved changes (layout and settings). **Reset panel layout to default** shows every panel in the original arrangement, none minimized (choose Save if you want to keep that).
 - Each user has their own profile; one user's changes never affect another's. Until you save one, you get the defaults.
 - The namespace and polling frequency are **server-wide** (the server polls one namespace at one interval), so restoring a profile switches them for the whole app, not just your tab. If a saved namespace is no longer accepted, the rest of the profile is still restored and the menu says what was skipped.
 
@@ -178,6 +179,17 @@ Profiles live in `~/.gkeCreds/gkeProfiles.json` (next to `gkeCreds.json`, file m
 ### Services
 
 - **Services**: Full-width, **selectable** text (drag to copy) plus **Copy all** for the whole block. The **EXTERNAL-IP** of Artifactory/nginx services (name contains `artifactory` or `nginx`) is a link that opens `http://<external-ip>/ui/login` in a new tab; the text itself is unchanged, so selecting and copying still work.
+- **Expose a service on localhost (port-forward)**: every service **name** is a link, except headless services (`CLUSTER-IP` `None`, e.g. `*-headless`) and ExternalName services, which have no cluster IP to forward to and stay plain text. Click a name (e.g. `xray-rabbitmq`) to open *Expose service*: pick one of the service's TCP ports (read from the `PORT(S)` column) and a local port (defaults to the service port, or +8000 for ports below 1024, so `80` suggests `8080`). The dialog previews the command, for example `kubectl port-forward svc/xray-rabbitmq 15672:15672 -n mdmohsina`; **Expose & open** runs it on the server, bound to `127.0.0.1` only, and opens `http://127.0.0.1:<local port>` in a new tab. Running forwards are listed under the services output (**Exposed services**) with **Open** and **Stop**; clicking the same service again reuses its forward. Notes: the forward is a child process of the server, so `127.0.0.1` reaches it only when the dashboard runs on your own machine; local ports below `1024` are refused; a service with only UDP ports cannot be forwarded; forwards end when you press **Stop**, when the pod behind them goes away, or when the server stops. Set `PORT_FORWARD_ENABLED=false` to turn the feature off and `PORT_FORWARD_MAX` (default `10`) to cap concurrent forwards.
+
+### RabbitMQ Queues
+
+Queue depths of the Xray RabbitMQ in the active namespace. The server reads them with `kubectl exec <rabbitmq pod> -c rabbitmq -n <ns> -- rabbitmqctl list_queues -p <vhost> name messages messages_ready messages_unacknowledged consumers --formatter json`, once per vhost (`rabbitmqctl list_vhosts`). Nothing is port-forwarded or exposed on localhost and no RabbitMQ password is needed (`rabbitmqctl` authenticates inside the pod). It needs RBAC for `pods/exec` (and `pods/list`).
+
+- **Columns**: Queue, VHost, Messages, Ready, Unacked, Consumers. Click a header to sort (default: most messages first). Numbers above zero are highlighted, and a queue that has messages but **no consumers** shows its `0` consumers in red.
+- **Controls**: a filter box (queue or vhost name), *Hide idle queues* (no messages and no consumers), a **Refresh** button and a one-line total (queues, messages, ready, unacked, consumers).
+- **Refresh**: at the dashboard's **polling frequency** (5 s to 120 s, the same selector as the other panels) while the panel is visible (not hidden by *Filter panels*, not minimized, browser tab in the foreground), and when you switch namespace. The server caches a result for 2 s, so several open tabs cost one `kubectl exec` round-trip.
+- **Which pod**: the first *Running* pod named `…rabbitmq-<n>` in the namespace (the Xray chart's StatefulSet; the queues are cluster-wide, so any node answers). With no such pod the panel says so; failures (for example missing `pods/exec` permission) are shown as an error. A vhost that fails is reported in the panel while the other vhosts are still listed.
+- Like every panel it can be rearranged, minimized, enlarged and hidden, and it is part of your saved profile layout. Env vars: `RABBITMQ_CONTAINER` (default `rabbitmq`), `RABBITMQ_CACHE_MS` (default `2000`).
 
 ### Pod table
 
@@ -205,7 +217,7 @@ Click **Provision JFrog Services…** in the controls card and choose **JFrog Ar
 | Field | Notes |
 |-------|-------|
 | **Namespace** | Created if missing; reused if it exists (`kube-*` is refused) |
-| **Artifactory version** *(optional)* | Blank = the chart's latest image tags. A typed version (e.g. `7.98.9`) sets `artifactory.image.tag` and `nginx.image.tag`. When the namespace already runs Artifactory, the field is pre-filled with the running version (read from the `artifactory` StatefulSet's image tag); anything you type is never overwritten, and the hint shows the difference |
+| **Artifactory version** *(optional)* | A dropdown of the Artifactory versions in the selected Helm repo — the **APP VERSION** column of `helm search repo <repo>/artifactory -l`. Only the chart named exactly `<repo>/artifactory` is used (`artifactory-oss`, `-jcr`, `-ha`, … are ignored), release-style versions only, newest first. **No Artifactory running in the namespace:** every version is listed, plus *Latest* (blank = the chart's default image tags). **Artifactory already running:** the running version is preselected (read from the `artifactory` StatefulSet's image tag, labelled *running*) and only that version and newer are listed, so you can only upgrade. A downgrade is refused by the dialog and by the server (`409`). The chosen version sets `artifactory.image.tag` and `nginx.image.tag`; it does not change the chart version. The ↻ button runs `helm repo update` and reloads the list. With *credentials* as the chart source, or if the search fails, the dropdown is replaced by a text field (same upgrade-only rule) |
 | **Master key** / **Join key** | Hex string of 32, 48 or 64 chars (**Generate** = `openssl rand -hex 32` equivalent). Only needed if the secret does not already exist |
 | **Helm chart source** | **A configured Helm repo** (dropdown from `helm repo list`; `auth-jfrog` is preselected when present) or **username + password / identity token** for `https://charts.jfrog.io` |
 | **Image pull secret** | Name (default `auth-releases`). If it already exists in the namespace it is reused untouched; otherwise enter a registry username & password (or tick "same as chart repository") and it is created as a `kubernetes.io/dockerconfigjson` secret for `releases-authenticated-docker.jfrog.io` (same result as `kubectl create secret docker-registry`) |
@@ -281,6 +293,7 @@ Extra env vars: `PROVISION_ENABLED` (`false` disables all write endpoints), `MAS
 |--------|------|---------|
 | `GET` | `/api/provision/config` | kube context, helm version, secret names, configured Helm repos |
 | `GET` | `/api/provision/artifactory/preflight?namespace=&pullSecret=` | What already exists in the namespace |
+| `GET` | `/api/provision/artifactory/versions?helmRepo=[&refresh=1]` | Artifactory app versions of `<helmRepo>/artifactory` (newest first); `refresh=1` runs `helm repo update` first |
 | `POST` | `/api/provision/artifactory` | Start job: `{ namespace, version, masterKey?, joinKey?, tlsMode, tlsSecretName?, chartSource: "repo"\|"credentials", helmRepo?, chartUsername?, chartPassword?, pullSecretName?, registryUsername?, registryPassword?, dbMode?: "builtin"\|"dedicated", dbVersion?, dbStorage?, dbPassword? }` |
 | `POST` | `/api/provision/registry-check` | `{ username, password }` → `{ result: ok\|invalid\|forbidden\|unreachable\|unknown, message }` (credentials go only to the registry) |
 | `GET` | `/api/provision/xray/config` | Xray release name, database names, Helm repos, init SQL preview |
@@ -372,12 +385,16 @@ Kubernetes API (via your kubeconfig)
 | `POST` | `/api/auth/login` | Log in; 404 “User does not exists. Sign-In first...” / 401 wrong password |
 | `POST` | `/api/auth/logout` | End the session |
 | `GET` | `/api/profile` | Signed-in user's profile: `{ username, layout, settings, savedAt }` (`null` until saved) |
-| `PUT` | `/api/profile` | Save the profile: `{ "layout": { "order": [...], "collapsed": [...] }, "settings": { "namespace": "…", "pollSeconds": 15, "range": "15m" } }` |
+| `PUT` | `/api/profile` | Save the profile: `{ "layout": { "order": [...], "collapsed": [...], "hidden": [...] }, "settings": { "namespace": "…", "pollSeconds": 15, "range": "15m" } }` |
 | `GET` | `/api/health` | Poll status, active namespace |
 | `GET` | `/api/namespaces` | List namespace names |
 | `POST` | `/api/namespace` | Set active namespace (`{ "namespace": "…" }`) |
 | `POST` | `/api/poll-interval` | Set poll interval (`{ "pollSeconds": 15 }` or `{ "pollMs": 15000 }`) |
 | `GET` | `/api/series?namespace=&range=&top=` | Chart series + pod table + services snapshot |
+| `GET` | `/api/port-forwards` | Running port-forwards: `{ enabled, forwards: [{ id, namespace, service, servicePort, localPort, url, command, startedBy }] }` |
+| `POST` | `/api/port-forward` | Start (or reuse) `kubectl port-forward svc/<service> <localPort>:<servicePort> -n <namespace>` on `127.0.0.1`: `{ namespace, service, servicePort, localPort? }` (409 local port used by another forward, 502 kubectl's own error) |
+| `DELETE` | `/api/port-forward/:id` | Stop a port-forward |
+| `GET` | `/api/rabbitmq/queues?namespace=` | RabbitMQ queues via `kubectl exec ... rabbitmqctl`: `{ namespace, available, kind?, message?, pod, vhosts, queues: [{ vhost, name, messages, messages_ready, messages_unacknowledged, consumers }], totals, errors }` |
 | `GET` | `/api/pod/describe?namespace=&pod=` | Describe output |
 | `DELETE` | `/api/pod?namespace=&pod=` | Delete pod |
 | `GET` | `/api/pod/containers?namespace=&pod=` | Container names for log picker |
@@ -410,6 +427,7 @@ Static assets are served from `public/`.
 - Run on **localhost** or bind behind a VPN / SSO reverse proxy for team use.
 - The login page keeps casual visitors out, but it is a basic local login: the server listens on all interfaces and uses plain HTTP, so don't expose port `3847` beyond your own machine or trusted network.
 - Treat the UI like direct `kubectl` access from a shared workstation.
+- **Port-forwarding** (Services panel) makes a cluster service reachable on `127.0.0.1` of the machine running the server, for every program on that machine, until the forward is stopped. Names and ports are validated and passed to `kubectl` as separate arguments (never through a shell). Disable it with `PORT_FORWARD_ENABLED=false` if you don't want it.
 
 ---
 

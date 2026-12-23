@@ -1,7 +1,7 @@
 /**
  * Profile menu (UI): each signed-in user can save how they like the dashboard to their own profile on the server,
  * and it is restored the next time they log in:
- *   - layout:   panel order + which panels are minimized
+ *   - layout:   panel order, which panels are minimized and which panels are shown at all ("Filter panels")
  *   - settings: namespace, polling frequency and chart time range
  *
  * Changes made on the dashboard apply immediately but are only kept once the user chooses "Save to profile".
@@ -20,7 +20,7 @@ import {
   startupRestoreError,
 } from "/app.js";
 import { LAYOUT_CHANGE_EVENT } from "/panel-collapse.js";
-import { applyLayout, defaultLayout, getLayout, layoutsEqual } from "/panel-reorder.js";
+import { applyLayout, defaultLayout, getLayout, layoutsEqual, panelList, setHiddenPanels } from "/panel-reorder.js";
 
 const $ = (id) => document.getElementById(id);
 const toggle = $("profile-toggle");
@@ -33,6 +33,8 @@ const els = {
   reset: $("profile-default"),
   msg: $("profile-msg"),
   dot: $("profile-unsaved-dot"),
+  filterList: $("profile-filter-list"),
+  filterCount: $("profile-filter-count"),
 };
 
 const sameSettings = (a, b) =>
@@ -60,7 +62,44 @@ if (toggle && menu) {
     if (text && kind === "ok") msgTimer = setTimeout(() => say(""), 4000);
   }
 
+  // ---- Filter panels: one checkbox per panel (checked = shown) ----
+  /** @type {Map<string, HTMLInputElement>} */
+  const filterBoxes = new Map();
+  for (const { id, title } of panelList()) {
+    const li = document.createElement("li");
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = true;
+    box.dataset.panel = id;
+    const text = document.createElement("span");
+    text.textContent = title;
+    label.append(box, text);
+    li.append(label);
+    els.filterList.append(li);
+    filterBoxes.set(id, box);
+    box.addEventListener("change", () => {
+      const hidden = [...filterBoxes].filter(([, b]) => !b.checked).map(([pid]) => pid);
+      if (hidden.length >= filterBoxes.size) {
+        box.checked = true; // keep at least one panel on the dashboard
+        return;
+      }
+      setHiddenPanels(hidden);
+    });
+  }
+
+  function syncFilter() {
+    const hidden = new Set(getLayout().hidden);
+    const shown = filterBoxes.size - hidden.size;
+    for (const [id, box] of filterBoxes) {
+      box.checked = !hidden.has(id);
+      box.disabled = box.checked && shown <= 1; // the last visible panel cannot be unticked
+    }
+    els.filterCount.textContent = `(${shown} of ${filterBoxes.size} shown)`;
+  }
+
   function refresh() {
+    syncFilter();
     const dirty = isDirty();
     els.dot.hidden = !dirty;
     toggle.title = dirty ? "Profile — you have unsaved changes" : "Profile";

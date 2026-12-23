@@ -1594,6 +1594,32 @@ canvas {
   color: var(--muted);
 }
 
+.login-rules {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.login-rules[hidden] {
+  display: none;
+}
+
+.login-rules li::before {
+  content: "○";
+  display: inline-block;
+  width: 1.2em;
+}
+
+.login-rules li.met {
+  color: var(--ok, #2e9e5b);
+}
+
+.login-rules li.met::before {
+  content: "✓";
+}
+
 .login-submit {
   margin-top: 0.9rem;
   padding: 0.55rem 0.85rem;
@@ -1846,4 +1872,333 @@ canvas {
 
 .password-toggle svg[hidden] {
   display: none;
+}
+
+/* ---- Filter panels (profile menu) ---- */
+.card.panel-hidden {
+  display: none;
+}
+
+.profile-filter {
+  margin: 0.65rem 0 0.1rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.profile-filter summary {
+  cursor: pointer;
+  color: var(--heading);
+  font-weight: 600;
+}
+
+.profile-filter-count {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.profile-filter-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.profile-filter-list label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
+.profile-filter-list input:disabled + span {
+  opacity: 0.6;
+}
+
+.profile-filter-list input:disabled {
+  cursor: not-allowed;
+}
+
+.profile-filter-note {
+  margin: 0.45rem 0 0;
+  font-size: 0.78rem;
+}
+
+/* ---- Artifactory version picker ---- */
+.version-picker {
+  display: flex;
+  gap: 0.4rem;
+  align-items: stretch;
+}
+
+.version-picker .provision-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.version-refresh {
+  flex-shrink: 0;
+  width: 2.2rem;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.version-refresh:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--primary-border);
+}
+
+.version-refresh:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.version-refresh.is-loading svg {
+  animation: version-spin 0.9s linear infinite;
+}
+
+@keyframes version-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.version-picker[hidden] {
+  display: none;
+}
+
+/* ---- Services panel: click a service name to expose it with kubectl port-forward ---- */
+.services-output a.svc-name {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px dotted var(--accent);
+  cursor: pointer;
+}
+
+.services-output a.svc-name:hover {
+  color: var(--link-hover);
+  border-bottom-style: solid;
+}
+
+.pf-lead {
+  margin: 0 0 0.6rem;
+  font-size: 0.9rem;
+}
+
+.pf-form {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.pf-form label {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-top: 0.25rem;
+}
+
+.pf-form input[type="number"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.4rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.85rem;
+}
+
+.pf-command-label {
+  margin: 0.6rem 0 0;
+  font-size: 0.8rem;
+}
+
+.pf-command {
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--field-bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+}
+
+.pf-note {
+  margin: 0.3rem 0 0;
+  font-size: 0.8rem;
+}
+
+.pf-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.6rem;
+  margin-top: 0.7rem;
+}
+
+.pf-active {
+  margin-top: 0.7rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.pf-active[hidden] {
+  display: none;
+}
+
+.pf-active-title {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 0.3rem;
+}
+
+.pf-active-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.85rem;
+}
+
+.pf-active-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pf-active-list code {
+  font-size: 0.82rem;
+}
+
+.pf-active-list button {
+  padding: 0.15rem 0.55rem;
+  font-size: 0.78rem;
+}
+
+.pf-active-title.pf-hint {
+  color: var(--accent);
+}
+
+/* ---- RabbitMQ Queues panel ---- */
+.rmq-card {
+  padding: 0.85rem 1rem 1rem;
+}
+
+.rmq-panel-head .panel-head-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.rmq-meta {
+  margin: 0.25rem 0 0;
+  font-size: 0.8rem;
+}
+
+.rmq-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin-bottom: 0.55rem;
+}
+
+.rmq-filter {
+  flex: 0 1 18rem;
+  min-width: 10rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.rmq-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.rmq-summary {
+  margin-left: auto;
+  font-size: 0.8rem;
+}
+
+.rmq-message {
+  margin: 0.4rem 0;
+  font-size: 0.88rem;
+}
+
+.rmq-message.err {
+  color: var(--danger);
+}
+
+.rmq-table .rmq-num,
+.rmq-table td.rmq-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rmq-table .rmq-name {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  word-break: break-all;
+}
+
+.rmq-table .rmq-vhost {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.rmq-table td.rmq-zero {
+  color: var(--muted);
+}
+
+.rmq-table td.rmq-hot {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* messages are waiting but nothing is consuming them */
+.rmq-table tr.rmq-stuck td.rmq-consumers {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.rmq-sort {
+  all: unset;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rmq-sort:hover,
+.rmq-sort:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.rmq-table th[aria-sort="ascending"] .rmq-sort::after {
+  content: " ▲";
+  font-size: 0.7em;
+}
+
+.rmq-table th[aria-sort="descending"] .rmq-sort::after {
+  content: " ▼";
+  font-size: 0.7em;
 }

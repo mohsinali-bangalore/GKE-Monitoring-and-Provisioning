@@ -1,12 +1,12 @@
 /**
  * Per-user profile: what each user has saved about how they like the dashboard:
- *   - layout:   panel order + which panels are minimized
+ *   - layout:   panel order, which panels are minimized, which panels are hidden ("Filter panels")
  *   - settings: namespace, polling frequency (seconds) and chart time range
  *
  * Stored next to the credentials, but in its own file so preferences never touch the password file:
  *   ~/.gkeCreds/gkeProfiles.json     (same folder as gkeCreds.json; override with GKE_CREDS_DIR)
  *   { "profiles": { "<username, lower-case>": {
- *       "layout":   { "order": [...], "collapsed": [...] },
+ *       "layout":   { "order": [...], "collapsed": [...], "hidden": [...] },
  *       "settings": { "namespace": "...", "pollSeconds": 15, "range": "15m" },
  *       "savedAt": "..." } } }
  * The login gate (auth.js) has already put the signed-in username on req.user for every /api route.
@@ -82,7 +82,9 @@ export function registerProfile(app) {
     const mine = profiles[key(req.user)];
     res.json({
       username: req.user,
-      layout: mine?.layout ? { order: mine.layout.order, collapsed: mine.layout.collapsed } : null,
+      layout: mine?.layout
+        ? { order: mine.layout.order, collapsed: mine.layout.collapsed, hidden: mine.layout.hidden ?? [] }
+        : null,
       settings: mine?.settings ?? null,
       savedAt: mine?.savedAt ?? mine?.layout?.savedAt ?? null, // older files kept the timestamp inside `layout`
     });
@@ -92,16 +94,22 @@ export function registerProfile(app) {
   app.put("/api/profile", sameOrigin, async (req, res) => {
     const order = cleanIdList(req.body?.layout?.order);
     const collapsed = cleanIdList(req.body?.layout?.collapsed ?? []);
+    const hidden = cleanIdList(req.body?.layout?.hidden ?? []);
     const settings = cleanSettings(req.body?.settings);
-    if (!order || order.length === 0 || !collapsed) {
-      return res.status(400).json({ error: "Layout must list panel ids in `order` and optionally `collapsed`." });
+    if (!order || order.length === 0 || !collapsed || !hidden) {
+      return res
+        .status(400)
+        .json({ error: "Layout must list panel ids in `order` and optionally `collapsed` and `hidden`." });
+    }
+    if (order.every((id) => hidden.includes(id))) {
+      return res.status(400).json({ error: "At least one panel must stay visible." });
     }
     if (!settings) {
       return res.status(400).json({
         error: `Settings need a valid namespace, pollSeconds (5–300, multiple of 5) and range (${RANGES.join(", ")}).`,
       });
     }
-    const record = { layout: { order, collapsed }, settings, savedAt: new Date().toISOString() };
+    const record = { layout: { order, collapsed, hidden }, settings, savedAt: new Date().toISOString() };
     await withWriteLock(async () => {
       const profiles = await readProfiles();
       profiles[key(req.user)] = record;

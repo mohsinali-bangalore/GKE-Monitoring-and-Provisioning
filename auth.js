@@ -28,6 +28,20 @@ const USERNAME_RE = /^[A-Za-z0-9._-]{3,32}$/;
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 128;
 
+/**
+ * Password policy for NEW accounts (sign in): at least MIN_PASSWORD characters, one uppercase letter and one special
+ * character (anything that is not a letter, digit or whitespace). public/login.js mirrors these rules for the live
+ * checklist; this server-side check is the one that counts. Existing accounts can still log in with what they have.
+ */
+export const PASSWORD_RULES_TEXT = `Password must be at least ${MIN_PASSWORD} characters and include an uppercase letter and a special character (e.g. ! @ # $ %).`;
+export function passwordProblems(password) {
+  const problems = [];
+  if (password.length < MIN_PASSWORD) problems.push("length");
+  if (!/\p{Lu}/u.test(password)) problems.push("uppercase");
+  if (!/[^\p{L}\p{N}\s]/u.test(password)) problems.push("special");
+  return problems;
+}
+
 export const MSG_NO_USER = "User does not exists. Sign-In first...";
 export const MSG_BAD_PASSWORD = "Incorrect password.";
 
@@ -209,8 +223,11 @@ export function registerAuth(app) {
     if (!USERNAME_RE.test(username)) {
       return res.status(400).json({ error: "Username must be 3–32 characters: letters, digits, dot, dash or underscore." });
     }
-    if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) {
-      return res.status(400).json({ error: `Password must be ${MIN_PASSWORD}–${MAX_PASSWORD} characters.` });
+    if (password.length > MAX_PASSWORD) {
+      return res.status(400).json({ error: `Password must be at most ${MAX_PASSWORD} characters.` });
+    }
+    if (passwordProblems(password).length) {
+      return res.status(400).json({ error: PASSWORD_RULES_TEXT, code: "weak-password" });
     }
     try {
       await withWriteLock(async () => {

@@ -20,7 +20,10 @@ const els = {
   ns: $("provision-namespace"),
   nsList: $("provision-ns-list"),
   nsStatus: $("provision-ns-status"),
-  version: $("provision-version"),
+  version: $("provision-version"), // text fallback; the single source of truth for the chosen version
+  versionSelect: $("provision-version-select"),
+  versionPicker: document.querySelector("#provision-version-select")?.closest(".version-picker"),
+  versionRefresh: $("provision-version-refresh"),
   versionStatus: $("provision-version-status"),
   masterKey: $("provision-master-key"),
   masterGen: $("provision-master-gen"),
@@ -115,7 +118,7 @@ function keyNeeded(which) {
 function syncForm() {
   const nsOk = NS_RE.test(els.ns.value) && els.ns.value.length <= 63 && !els.ns.value.startsWith("kube-");
   const typedVersion = els.version.value.trim();
-  const versionOk = typedVersion === "" || VERSION_RE.test(typedVersion);
+  const versionOk = (typedVersion === "" || VERSION_RE.test(typedVersion)) && !isDowngrade();
 
   const needMaster = keyNeeded("master");
   const needJoin = keyNeeded("join");
@@ -214,6 +217,8 @@ function syncForm() {
 
   els.ns.disabled = running;
   els.version.disabled = running;
+  els.versionSelect.disabled = running;
+  els.versionRefresh.disabled = running || els.versionRefresh.classList.contains("is-loading");
   els.tlsMode.disabled = running;
   els.tlsSecret.disabled = running;
   els.submit.disabled = running || !(nsOk && versionOk && target && toolsOk && masterOk && joinOk && tlsOk && chartOk && pullOk && dbOk && !valuesTooBig());
@@ -246,25 +251,167 @@ function updateReleaseStatus() {
   }
 }
 
-/** True once the user typed in the version field themselves (never overwrite their input). */
+/** True once the user chose / typed a version themselves (never overwrite their choice). */
 let versionTouched = false;
 /** True while the field holds a value we filled in from the cluster. */
 let versionAutoFilled = false;
 
+/** Numeric dotted-version comparison (7.98.9 < 7.111.4); NaN when either side is not a version. */
+function compareVersions(a, b) {
+  const parts = (v) => {
+    const m = /^(\d+(?:\.\d+)*)/.exec(String(v ?? "").trim());
+    return m ? m[1].split(".").map(Number) : null;
+  };
+  const x = parts(a);
+  const y = parts(b);
+  if (!x || !y) return NaN;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/** Version of the Artifactory that already runs in the typed namespace, or null. */
+function runningVersion() {
+  return target?.release && VERSION_RE.test(target.artifactoryVersion || "") ? target.artifactoryVersion : null;
+}
+
+/** True when the chosen / typed version is older than the running one (upgrades only). */
+function isDowngrade() {
+  const running = runningVersion();
+  const typed = els.version.value.trim();
+  return Boolean(running && typed && compareVersions(typed, running) < 0);
+}
+
+// ---- version dropdown (from `helm search repo <repo>/artifactory -l`) ----
+/** repo name -> versions, newest first (one fetch per repo while the page is open; the refresh button refetches). */
+const versionCache = new Map();
+/** Versions for the selected Helm repo; null = none (credentials mode, nothing loaded yet, or the lookup failed). */
+let repoVersions = null;
+let versionsError = "";
+let versionsSeq = 0;
+
+function usingVersionList() {
+  return els.chartSource.value === "repo" && Array.isArray(repoVersions) && repoVersions.length > 0;
+}
+
+/** Keep the dropdown and the text field in step (the text field is what the rest of the form reads). */
+function setVersionValue(v) {
+  els.version.value = v;
+  if ([...els.versionSelect.options].some((o) => o.value === v)) els.versionSelect.value = v;
+}
+
+/**
+ * Rebuild the dropdown. Nothing running: "Latest" plus every version. Something running: only that version
+ * and newer ones, so the namespace can be upgraded but never downgraded.
+ */
+function renderVersionOptions() {
+  const useList = usingVersionList();
+  els.versionPicker.hidden = !useList;
+  els.version.hidden = useList;
+  if (!useList) return;
+
+  const running = runningVersion();
+  let list = [...repoVersions];
+  if (running) {
+    list = list.filter((v) => compareVersions(v, running) >= 0);
+    if (!list.includes(running)) list.push(running); // a running tag the repo no longer lists is still selectable
+    list.sort((a, b) => compareVersions(b, a));
+  }
+
+  const current = els.version.value.trim();
+  els.versionSelect.replaceChildren();
+  if (!running) {
+    const latest = document.createElement("option");
+    latest.value = "";
+    latest.textContent = `Latest (${repoVersions[0]})`;
+    els.versionSelect.appendChild(latest);
+  }
+  for (const v of list) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = v === running ? `${v} (running)` : v;
+    els.versionSelect.appendChild(o);
+  }
+
+  // Keep a still-valid choice; otherwise fall back to the running version, or to latest.
+  const valid = current === "" ? !running : list.includes(current);
+  const next = valid && (versionTouched || current === "") ? current : running || "";
+  els.version.value = next;
+  els.versionSelect.value = next;
+}
+
+async function loadVersions({ refresh = false } = {}) {
+  const useRepo = els.chartSource.value === "repo";
+  const repo = els.helmRepo.value;
+  const seq = ++versionsSeq;
+  versionsError = "";
+  if (!useRepo || !repo) {
+    repoVersions = null;
+    renderVersionOptions();
+    applyDetectedVersion();
+    return;
+  }
+  if (!refresh && versionCache.has(repo)) {
+    repoVersions = versionCache.get(repo);
+    renderVersionOptions();
+    applyDetectedVersion();
+    return;
+  }
+  els.versionRefresh.disabled = true;
+  els.versionRefresh.classList.add("is-loading");
+  setText(els.versionStatus, refresh ? "Refreshing from the Helm repo…" : "Loading versions from the Helm repo…");
+  try {
+    const r = await fetch(`/api/provision/artifactory/versions?${new URLSearchParams({ helmRepo: repo, ...(refresh ? { refresh: "1" } : {}) })}`);
+    const j = await r.json().catch(() => ({}));
+    if (seq !== versionsSeq) return; // a newer request (repo changed) superseded this one
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    versionCache.set(repo, j.versions || []);
+    repoVersions = j.versions || [];
+    if (!repoVersions.length) versionsError = `No Artifactory versions found in ${j.chart || repo}. Type a version instead.`;
+  } catch (e) {
+    if (seq !== versionsSeq) return;
+    repoVersions = null;
+    versionsError = `Could not list versions (${String(e.message || e)}). Type a version instead.`;
+  } finally {
+    if (seq === versionsSeq) {
+      els.versionRefresh.disabled = running;
+      els.versionRefresh.classList.remove("is-loading");
+    }
+  }
+  renderVersionOptions();
+  applyDetectedVersion();
+  syncForm();
+}
+
 /** Pre-fill the version from the running Artifactory (when re-provisioning) and explain what is running. */
 function applyDetectedVersion() {
-  const detected = target?.release && VERSION_RE.test(target.artifactoryVersion || "") ? target.artifactoryVersion : null;
+  const detected = runningVersion();
   if (detected && !versionTouched) {
-    els.version.value = detected;
+    setVersionValue(detected);
     versionAutoFilled = true;
   } else if (!detected && versionAutoFilled && !versionTouched) {
-    els.version.value = ""; // moved to a namespace with nothing running: drop the stale auto-filled value
+    setVersionValue(""); // moved to a namespace with nothing running: drop the stale auto-filled value
     versionAutoFilled = false;
   }
+  renderVersionOptions(); // the allowed range depends on what is running
   const typed = els.version.value.trim();
-  if (!detected) setText(els.versionStatus, "");
-  else if (typed === detected) setText(els.versionStatus, `Running version ${detected}, detected from the cluster.`, "ok-text");
-  else setText(els.versionStatus, `Running version is ${detected} — provisioning will change it${typed ? ` to ${typed}` : " to latest"}.`, "warn-text");
+  if (!detected) {
+    setText(els.versionStatus, versionsError, versionsError ? "warn-text" : "");
+    if (target?.release && !target.artifactoryVersion) {
+      setText(els.versionStatus, "The running Artifactory version could not be detected, so older versions are not filtered out.", "warn-text");
+    }
+    return;
+  }
+  const rule = usingVersionList() ? " Only this version and newer are listed (no downgrades)." : "";
+  if (isDowngrade()) {
+    setText(els.versionStatus, `Running version is ${detected}. Downgrading to ${typed} is not allowed — use ${detected} or newer.`, "err-text");
+  } else if (typed === detected) {
+    setText(els.versionStatus, `Running version ${detected}, detected from the cluster.${rule}`, "ok-text");
+  } else {
+    setText(els.versionStatus, `Running version is ${detected} — provisioning will upgrade it${typed ? ` to ${typed}` : " to latest"}.${rule}`, "warn-text");
+  }
 }
 
 function renderTarget() {
@@ -274,7 +421,7 @@ function renderTarget() {
     setText(els.releaseStatus, "");
     els.masterKey.placeholder = "hex string, 32 / 48 / 64 chars";
     els.joinKey.placeholder = "hex string, 32 / 48 / 64 chars";
-    setText(els.versionStatus, "");
+    applyDetectedVersion(); // nothing is running as far as we know: back to the full version list
     syncForm();
     return;
   }
@@ -584,6 +731,7 @@ function populateHelmRepos(cfg) {
     setText(els.chartHint, "No Helm repos are configured on the server — enter credentials.", "warn-text");
   }
   syncForm();
+  loadVersions();
 }
 
 /** Fills the "Cluster context" line (and secret names); returns the config. */
@@ -620,11 +768,26 @@ async function loadConfig() {
   }
 }
 
+/**
+ * Clicking the dimmed area outside the dialog only closes it while the form is untouched. Once the user has
+ * typed, picked or pasted something it needs the x button, Cancel or Esc, so a stray click can't lose input.
+ * Only real user events count (isTrusted); values the dialog fills in itself don't make the form "dirty".
+ */
+let formDirty = false;
+const markDirty = (e) => {
+  if (e.isTrusted) formDirty = true;
+};
+els.form?.addEventListener("input", markDirty);
+els.form?.addEventListener("change", markDirty);
+
 function openDialog() {
   running = false;
+  formDirty = false;
   stopPolling();
   target = null;
   els.form.reset();
+  versionTouched = false; // a fresh dialog starts from the running version / latest again
+  versionAutoFilled = false;
   valuesName = "values.yaml";
   els.valuesDetails.open = false;
   showError("");
@@ -654,7 +817,7 @@ els.openBtn?.addEventListener("click", openDialog);
 els.closeBtn?.addEventListener("click", closeDialog);
 els.closeX?.addEventListener("click", closeDialog);
 els.backdrop?.addEventListener("click", (e) => {
-  if (e.target === els.backdrop && !running) closeDialog();
+  if (e.target === els.backdrop && !running && !formDirty) closeDialog();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !els.backdrop.hidden && !running) closeDialog();
@@ -716,8 +879,22 @@ for (const el of [els.regUser, els.regPass, els.regSame, els.chartUser, els.char
 els.regSame?.addEventListener("change", syncForm);
 els.regUser?.addEventListener("input", syncForm);
 els.regPass?.addEventListener("input", syncForm);
-els.chartSource?.addEventListener("change", syncForm);
-els.helmRepo?.addEventListener("change", syncForm);
+els.chartSource?.addEventListener("change", () => {
+  syncForm();
+  loadVersions();
+});
+els.helmRepo?.addEventListener("change", () => {
+  syncForm();
+  loadVersions();
+});
+els.versionSelect?.addEventListener("change", () => {
+  versionTouched = true;
+  versionAutoFilled = false;
+  els.version.value = els.versionSelect.value;
+  applyDetectedVersion();
+  syncForm();
+});
+els.versionRefresh?.addEventListener("click", () => loadVersions({ refresh: true }));
 els.chartUser?.addEventListener("input", syncForm);
 els.chartPass?.addEventListener("input", syncForm);
 els.tlsSecret?.addEventListener("input", syncForm);

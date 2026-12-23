@@ -1302,10 +1302,20 @@ const IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
 /** Services whose External IP is linked to the Artifactory login page (nginx front end or Artifactory itself). */
 const ARTIFACTORY_SVC_RE = /nginx|artifactory/i;
 
+/** `5672/TCP,15672/TCP` or `80:31234/TCP` -> service ports (TCP only: `kubectl port-forward` cannot forward UDP). */
+function parseServicePorts(field) {
+  const ports = [];
+  for (const m of field.matchAll(/(\d+)(?::\d+)?\/(TCP|UDP|SCTP)/g)) {
+    if (m[2] === "TCP" && !ports.includes(Number(m[1]))) ports.push(Number(m[1]));
+  }
+  return ports;
+}
+
 /**
- * Split `kubectl get svc` text into DOM nodes: identical text, but the EXTERNAL-IP of Artifactory/nginx services
- * becomes a link to http://<ip>/ui/login (new tab). Column alignment is untouched because only the IP's own
- * characters are wrapped.
+ * Split `kubectl get svc` text into DOM nodes: identical text, but
+ *  - each service NAME becomes a link that opens the "Expose service" dialog (port-forward.js), and
+ *  - the EXTERNAL-IP of Artifactory/nginx services becomes a link to http://<ip>/ui/login (new tab).
+ * Column alignment is untouched because only the name's / IP's own characters are wrapped.
  * @param {string} text
  * @returns {DocumentFragment}
  */
@@ -1316,37 +1326,65 @@ function linkifyServicesOutput(text) {
   const start = header.indexOf("EXTERNAL-IP");
   const portsCol = header.indexOf("PORT(S)");
   const end = portsCol > start ? portsCol : -1;
+  const clusterCol = header.indexOf("CLUSTER-IP");
+  const clusterEnd = start > clusterCol ? start : undefined; // CLUSTER-IP is followed by EXTERNAL-IP
+  const ageCol = header.indexOf("AGE");
+  const portsEnd = ageCol > portsCol ? ageCol : undefined;
 
   lines.forEach((line, i) => {
     if (i > 0) frag.append("\n");
     const name = line.trim().split(/\s+/)[0] || "";
-    if (i === 0 || start < 0 || !ARTIFACTORY_SVC_RE.test(name)) {
+    if (i === 0 || !name) {
       frag.append(line);
       return;
     }
-    const fieldEnd = end > start ? end : line.length;
-    const field = line.slice(start, fieldEnd);
-    let last = 0;
-    frag.append(line.slice(0, start));
-    for (const m of field.matchAll(IPV4_RE)) {
-      frag.append(field.slice(last, m.index));
+    /** @type {Array<{ start: number, end: number, node: Node }>} */
+    const marks = [];
+
+    // Headless services (CLUSTER-IP "None") have no cluster IP to forward to, so their names stay plain text.
+    // `<none>` (ExternalName services) is treated the same way.
+    const clusterIp = clusterCol >= 0 ? line.slice(clusterCol, clusterEnd).trim() : "";
+    const hasClusterIp = clusterCol < 0 || !/^(none|<none>)$/i.test(clusterIp);
+
+    const nameStart = line.indexOf(name);
+    if (hasClusterIp) {
       const a = document.createElement("a");
-      a.href = `http://${m[0]}/ui/login`;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      a.className = "svc-external-ip";
-      a.title = `Open http://${m[0]}/ui/login in a new tab`;
-      a.textContent = m[0];
-      frag.append(a);
-      last = m.index + m[0].length;
+      a.href = "#";
+      a.className = "svc-name";
+      a.setAttribute("role", "button");
+      a.dataset.service = name;
+      a.dataset.ports = portsCol >= 0 ? parseServicePorts(line.slice(portsCol, portsEnd)).join(",") : "";
+      a.title = `Expose ${name} on 127.0.0.1 (kubectl port-forward)`;
+      a.textContent = name;
+      marks.push({ start: nameStart, end: nameStart + name.length, node: a });
     }
-    frag.append(field.slice(last));
-    frag.append(line.slice(fieldEnd));
+
+    if (start >= 0 && ARTIFACTORY_SVC_RE.test(name)) {
+      const fieldEnd = end > start ? end : line.length;
+      for (const m of line.slice(start, fieldEnd).matchAll(IPV4_RE)) {
+        const ip = document.createElement("a");
+        ip.href = `http://${m[0]}/ui/login`;
+        ip.target = "_blank";
+        ip.rel = "noopener noreferrer";
+        ip.className = "svc-external-ip";
+        ip.title = `Open http://${m[0]}/ui/login in a new tab`;
+        ip.textContent = m[0];
+        marks.push({ start: start + m.index, end: start + m.index + m[0].length, node: ip });
+      }
+    }
+
+    marks.sort((x, y) => x.start - y.start);
+    let last = 0;
+    for (const mk of marks) {
+      frag.append(line.slice(last, mk.start), mk.node);
+      last = mk.end;
+    }
+    frag.append(line.slice(last));
   });
   return frag;
 }
 
-function renderServicesOutput(output, updatedAt) {
+function renderServicesOutput(output, updatedAt, namespace = "") {
   servicesOutputForCopy = renderKubectlSnapshotOutput(
     "services-output",
     "services-meta",
@@ -1355,6 +1393,7 @@ function renderServicesOutput(output, updatedAt) {
   );
   // Real output only (not the "No snapshot…"/"(empty)" placeholders): make External IPs clickable.
   const pre = document.getElementById("services-output");
+  if (pre) pre.dataset.namespace = namespace || ""; // which namespace the names below belong to (port-forward.js)
   if (pre && servicesOutputForCopy) pre.replaceChildren(linkifyServicesOutput(servicesOutputForCopy));
 }
 
@@ -1445,7 +1484,7 @@ async function redraw() {
   );
   chartPodsCpu = ensureChart(document.getElementById("chart-pods-cpu"), chartPodsCpu, labels, pCpu);
   chartPodsMem = ensureChart(document.getElementById("chart-pods-mem"), chartPodsMem, labels, pMem);
-  renderServicesOutput(data.servicesOutput ?? "", data.servicesUpdatedAt ?? null);
+  renderServicesOutput(data.servicesOutput ?? "", data.servicesUpdatedAt ?? null, data.namespace);
   renderPodTable(data.podList || [], data.podListUpdatedAt ?? null);
 }
 

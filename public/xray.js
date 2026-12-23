@@ -751,8 +751,21 @@ async function loadContext() {
   }
 }
 
+/**
+ * Clicking the dimmed area outside the dialog only closes it while the form is untouched. Once the user has
+ * typed, picked or pasted something it needs the x button, Cancel or Esc, so a stray click can't lose input.
+ * Only real user events count (isTrusted); values the dialog fills in itself don't make the form "dirty".
+ */
+let formDirty = false;
+const markDirty = (e) => {
+  if (e.isTrusted) formDirty = true;
+};
+els.form?.addEventListener("input", markDirty);
+els.form?.addEventListener("change", markDirty);
+
 function openDialog() {
   running = false;
+  formDirty = false;
   stopPolling();
   clearTimeout(preflightTimer);
   preflightAbort?.abort();
@@ -790,7 +803,7 @@ els.openBtn?.addEventListener("click", openDialog);
 els.closeBtn?.addEventListener("click", closeDialog);
 els.closeX?.addEventListener("click", closeDialog);
 els.backdrop?.addEventListener("click", (e) => {
-  if (e.target === els.backdrop && !running) closeDialog();
+  if (e.target === els.backdrop && !running && !formDirty) closeDialog();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !els.backdrop.hidden && !running) closeDialog();

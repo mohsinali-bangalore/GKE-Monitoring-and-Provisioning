@@ -6,6 +6,8 @@ import { registerAuth } from "./auth.js";
 import { registerProfile } from "./profile.js";
 import { registerProvisionRoutes } from "./provision.js";
 import { registerXrayRoutes } from "./xray.js";
+import { registerPortForward } from "./portforward.js";
+import { registerRabbitmq } from "./rabbitmq.js";
 import { parseTopContainers, buildContainerRows } from "./containers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -492,6 +494,8 @@ registerProfile(app); // per-user saved dashboard layout
 app.use(express.static(path.join(__dirname, "public")));
 registerProvisionRoutes(app);
 registerXrayRoutes(app);
+registerPortForward(app); // Services panel: kubectl port-forward on 127.0.0.1
+registerRabbitmq(app, { getNamespace: () => activeNamespace }); // RabbitMQ Queues panel: kubectl exec rabbitmqctl
 
 function startPollTimer() {
   if (pollTimer) clearInterval(pollTimer);

@@ -4,6 +4,8 @@
  *    where the panel will land (left/right of a half-width panel, above/below a full-width one).
  *  - Keyboard: focus a handle and press the arrow keys to move the panel one step earlier / later.
  * Panels are only moved in the DOM, so polling, charts and collapse state are untouched.
+ * Panels can also be hidden entirely ("Filter panels" in the profile menu); hidden panels keep updating in the
+ * background and are skipped by the arrow-key moves.
  *
  * The arrangement is part of the signed-in user's saved layout (profile-menu.js saves and restores it);
  * this module exposes getLayout() / applyLayout() for that and fires "panel-layout-change" on every move.
@@ -15,6 +17,9 @@ const GRIP = `<svg class="icon-grip" width="16" height="16" viewBox="0 0 24 24" 
 const grid = document.querySelector("main.grid");
 const cards = () => [...grid.querySelectorAll(":scope > article.card[data-panel]")];
 const ids = () => cards().map((c) => c.dataset.panel);
+
+const HIDDEN_CLASS = "panel-hidden";
+const visibleCards = () => cards().filter((c) => !c.classList.contains(HIDDEN_CLASS));
 
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -50,7 +55,7 @@ function refreshCharts() {
 
 function announce(card) {
   if (!live) return;
-  const list = cards();
+  const list = visibleCards();
   live.textContent = `${titleOf(card)} moved to position ${list.indexOf(card) + 1} of ${list.length}`;
 }
 
@@ -68,26 +73,57 @@ function dropSpot(card, e) {
   return { before: e.clientX < r.left + r.width / 2, axis: "x" };
 }
 
-/** The current arrangement: panel order plus the ids of minimized panels. */
-export function getLayout() {
-  return { order: ids(), collapsed: getCollapsedPanels() };
+/** Every panel with its title, in the built-in order (for the "Filter panels" list). */
+export function panelList() {
+  const byId = new Map(cards().map((c) => [c.dataset.panel, c]));
+  return defaultOrder.map((id) => ({ id, title: titleOf(byId.get(id)) }));
 }
 
-/** The built-in arrangement: original order, nothing minimized. */
+/** Ids of the panels that are currently hidden, sorted. */
+export function getHiddenPanels() {
+  return cards()
+    .filter((c) => c.classList.contains(HIDDEN_CLASS))
+    .map((c) => c.dataset.panel)
+    .sort();
+}
+
+/** Hide exactly the given panels and show all others (unknown ids are ignored). */
+export function setHiddenPanels(hiddenIds) {
+  const want = new Set(hiddenIds);
+  for (const card of cards()) card.classList.toggle(HIDDEN_CLASS, want.has(card.dataset.panel));
+  refreshCharts(); // charts that were hidden have no size until they are shown again
+  notify();
+}
+
+/** The current arrangement: panel order, minimized panels and hidden panels. */
+export function getLayout() {
+  return { order: ids(), collapsed: getCollapsedPanels(), hidden: getHiddenPanels() };
+}
+
+/** The built-in arrangement: original order, nothing minimized, every panel shown. */
 export function defaultLayout() {
-  return { order: [...defaultOrder], collapsed: [] };
+  return { order: [...defaultOrder], collapsed: [], hidden: [] };
 }
 
 /** Show a layout (e.g. one loaded from the profile). Unknown panel ids are ignored. */
 export function applyLayout(layout) {
   applyOrder(Array.isArray(layout?.order) ? layout.order : defaultOrder);
   setCollapsedPanels(Array.isArray(layout?.collapsed) ? layout.collapsed : []);
+  const hidden = new Set(Array.isArray(layout?.hidden) ? layout.hidden : []);
+  // Never end up with an empty dashboard, whatever a saved layout says.
+  if (hidden.size >= cards().length) hidden.clear();
+  for (const card of cards()) card.classList.toggle(HIDDEN_CLASS, hidden.has(card.dataset.panel));
   refreshCharts();
   notify();
 }
 
 export function layoutsEqual(a, b) {
-  return sameList(a.order, b.order) && sameList([...a.collapsed].sort(), [...b.collapsed].sort());
+  const hidden = (l) => [...(l.hidden ?? [])].sort();
+  return (
+    sameList(a.order, b.order) &&
+    sameList([...a.collapsed].sort(), [...b.collapsed].sort()) &&
+    sameList(hidden(a), hidden(b))
+  );
 }
 
 function init() {
@@ -141,7 +177,7 @@ function init() {
       const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
       if (!step) return;
       e.preventDefault();
-      const list = cards();
+      const list = visibleCards();
       const target = list[list.indexOf(card) + step];
       if (!target) return;
       if (step < 0) grid.insertBefore(card, target);

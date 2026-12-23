@@ -131,6 +131,59 @@ export async function listHelmRepos() {
   }
 }
 
+/** Plain release versions only (7.98.9): release candidates / suffixed builds are not offered in the picker. */
+const GA_VERSION_RE = /^\d+\.\d+\.\d+$/;
+
+/**
+ * Numeric comparison of dotted versions (7.98.9 vs 7.111.4). Only the leading numeric parts are compared, so a
+ * suffix such as "-rc1" is ignored. Returns a negative / zero / positive number, or NaN when either side has no
+ * numeric version to compare.
+ */
+export function compareVersions(a, b) {
+  const parts = (v) => {
+    const m = /^(\d+(?:\.\d+)*)/.exec(String(v ?? "").trim());
+    return m ? m[1].split(".").map(Number) : null;
+  };
+  const x = parts(a);
+  const y = parts(b);
+  if (!x || !y) return NaN;
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * Artifactory versions (the APP VERSION column of `helm search repo <repo>/artifactory -l`), newest first.
+ * Only the chart named exactly `<repo>/artifactory` counts: the search is a substring match, so the output also
+ * has artifactory-oss, artifactory-jcr, artifactory-ha, ... which must not leak into the list.
+ * @param {string} repoName a configured Helm repo
+ * @param {boolean} refresh run `helm repo update <repo>` first, so versions published recently are visible
+ */
+export async function listArtifactoryVersions(repoName, refresh = false) {
+  if (refresh) {
+    const u = await exec("helm", ["repo", "update", repoName], { timeoutMs: HELM_TIMEOUT_MS });
+    if (u.code !== 0) throw new Error(`helm repo update failed: ${msg(u)}`);
+  }
+  const chartRef = `${repoName}/${CHART_NAME}`;
+  const r = await exec("helm", ["search", "repo", chartRef, "-l", "-o", "json"], { timeoutMs: 60_000 });
+  if (r.code !== 0) throw new Error(`helm search repo ${chartRef} failed: ${msg(r)}`);
+  let rows;
+  try {
+    rows = JSON.parse(r.out || "[]");
+  } catch {
+    throw new Error(`helm search repo ${chartRef} returned unreadable output`);
+  }
+  const seen = new Set();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (row?.name !== chartRef) continue; // not artifactory-oss, artifactory-jcr, ...
+    const v = String(row.app_version ?? "").trim();
+    if (GA_VERSION_RE.test(v)) seen.add(v);
+  }
+  return [...seen].sort((a, b) => compareVersions(b, a));
+}
+
 /**
  * Tag of a container image from `name<TAB>image` lines (prefers the container named `preferred`, default "postgresql").
  * Returns null for digest-only images or when nothing usable is found.
@@ -981,6 +1034,22 @@ export function registerProvisionRoutes(app) {
     }
   });
 
+  // Versions to offer in the "Artifactory version" dropdown, from the configured Helm repo.
+  app.get("/api/provision/artifactory/versions", async (req, res) => {
+    const repoName = String(req.query.helmRepo || "").trim();
+    if (!REPO_NAME_RE.test(repoName)) return res.status(400).json({ error: "Invalid Helm repo name" });
+    try {
+      const repos = await listHelmRepos();
+      if (!repos.some((r) => r.name === repoName)) {
+        return res.status(400).json({ error: `Helm repo "${repoName}" is not configured (see \`helm repo list\`)` });
+      }
+      const versions = await listArtifactoryVersions(repoName, req.query.refresh === "1");
+      res.json({ repo: repoName, chart: `${repoName}/${CHART_NAME}`, versions });
+    } catch (e) {
+      res.status(500).json({ error: String(e.message || e) });
+    }
+  });
+
   app.post("/api/provision/artifactory", sameOriginOnly, async (req, res) => {
     if (!PROVISION_ENABLED) {
       return res.status(403).json({ error: "Provisioning is disabled (PROVISION_ENABLED=false)" });
@@ -1098,6 +1167,15 @@ export function registerProvisionRoutes(app) {
     if (!target.context) return res.status(500).json({ error: target.errors.join("; ") || "kubectl context unavailable" });
     if (!target.helmVersion) return res.status(500).json({ error: target.errors.join("; ") || "helm unavailable" });
     if (target.errors.length) return res.status(500).json({ error: target.errors.join("; ") });
+
+    // An existing Artifactory can only be upgraded: refuse a version older than the one that is running.
+    if (target.release && target.artifactoryVersion && version && compareVersions(version, target.artifactoryVersion) < 0) {
+      return res.status(409).json({
+        error:
+          `Artifactory ${target.artifactoryVersion} is already running in ${ns}. Downgrading to ${version} is not allowed ` +
+          `— choose ${target.artifactoryVersion} or newer.`,
+      });
+    }
 
     if (
       database.mode === "dedicated" &&
