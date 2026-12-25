@@ -20,6 +20,7 @@ import {
   postgresManifestList,
   dedicatedDbValuesLines,
 } from "./postgres.js";
+import { noteGcloudAuthFailure } from "./gcloud-auth.js";
 import { checkRegistryLogin } from "./registry.js";
 import { existingKeys, parseValues } from "./values-check.js";
 
@@ -99,6 +100,7 @@ export function exec(cmd, args, { input, timeoutMs = KUBECTL_TIMEOUT_MS, env = p
       const o = Buffer.concat(out).toString("utf8");
       let e = Buffer.concat(err).toString("utf8");
       if (timedOut) e = `${e}\n${cmd} timed out after ${Math.round(timeoutMs / 1000)}s`.trim();
+      if (code !== 0) noteGcloudAuthFailure(e); // expired `gcloud auth login`: the dashboard shows a banner
       resolve({ code: timedOut ? -1 : code, out: o, err: e });
     });
     if (input != null) child.stdin.write(input);

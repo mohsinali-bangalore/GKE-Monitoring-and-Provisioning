@@ -2316,3 +2316,68 @@ canvas {
 .job-chip-dismiss:hover {
   color: var(--text);
 }
+
+/* Google Cloud login expired: full-width alert under the header. */
+.auth-banner {
+  max-width: 1400px;
+  margin: 0.75rem auto 0;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.85rem 1.25rem;
+  border: 1px solid var(--danger);
+  border-left-width: 5px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 12px 40px var(--shadow-card);
+}
+
+.auth-banner[hidden] {
+  display: none;
+}
+
+.auth-banner-icon {
+  flex-shrink: 0;
+  width: 1.9rem;
+  height: 1.9rem;
+  line-height: 1.9rem;
+  border-radius: 50%;
+  text-align: center;
+  font-weight: 700;
+  background: var(--danger);
+  color: var(--card);
+}
+
+.auth-banner-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.auth-banner-body p {
+  margin: 0;
+}
+
+.auth-banner-title {
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.auth-banner-text {
+  margin-top: 0.15rem;
+}
+
+.auth-banner-text code {
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--field-bg);
+}
+
+.auth-banner-note {
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+}
+
+.auth-banner-btn {
+  flex-shrink: 0;
+}

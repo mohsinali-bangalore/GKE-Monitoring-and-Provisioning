@@ -16,6 +16,7 @@
  * Env: RABBITMQ_CONTAINER (default "rabbitmq"), RABBITMQ_CACHE_MS (default 2000).
  */
 import { spawn } from "child_process";
+import { noteGcloudAuthFailure } from "./gcloud-auth.js";
 
 const CONTAINER = process.env.RABBITMQ_CONTAINER || "rabbitmq";
 const CACHE_MS = Math.max(0, Number(process.env.RABBITMQ_CACHE_MS) || 2000);
@@ -40,7 +41,9 @@ function run(args, timeoutMs = EXEC_TIMEOUT_MS) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ code, out: Buffer.concat(out).toString("utf8"), err: (Buffer.concat(err).toString("utf8") + extra).trim() });
+      const errText = (Buffer.concat(err).toString("utf8") + extra).trim();
+      if (code !== 0) noteGcloudAuthFailure(errText); // expired `gcloud auth login`: the dashboard shows a banner
+      resolve({ code, out: Buffer.concat(out).toString("utf8"), err: errText });
     };
     const timer = setTimeout(() => {
       child.kill("SIGKILL");

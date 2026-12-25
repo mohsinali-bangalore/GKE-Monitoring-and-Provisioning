@@ -1,3 +1,5 @@
+import { showGcloudAuthBanner } from "/gcloud-auth-banner.js";
+
 /** @type {any} */
 let chartNodesCpu = null;
 /** @type {any} */
@@ -506,6 +508,7 @@ async function refreshHealth() {
     const r = await fetch("/api/health");
     const h = await r.json();
     setStatus(el, h);
+    showGcloudAuthBanner(h.gcloudAuth);
     const before = `${currentNamespace}|${currentPollMs}`;
     if (h.activeNamespace) currentNamespace = h.activeNamespace;
     if (h.pollMs) {

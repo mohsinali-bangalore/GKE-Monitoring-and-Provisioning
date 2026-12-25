@@ -2,13 +2,20 @@ import express from "express";
 import { spawn } from "child_process";
 import path from "path";
 import { fileURLToPath } from "url";
-import { registerAuth } from "./auth.js";
+import { registerAuth, sameOrigin } from "./auth.js";
 import { registerProfile } from "./profile.js";
 import { registerProvisionRoutes } from "./provision.js";
 import { registerXrayRoutes } from "./xray.js";
 import { registerPortForward } from "./portforward.js";
 import { registerRabbitmq } from "./rabbitmq.js";
 import { parseTopContainers, buildContainerRows } from "./containers.js";
+import {
+  GCLOUD_AUTH_MESSAGE,
+  GcloudAuthError,
+  clearGcloudAuth,
+  gcloudAuthState,
+  noteGcloudAuthFailure,
+} from "./gcloud-auth.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -99,8 +106,16 @@ function runKubectl(args) {
       const out = Buffer.concat(chunks).toString("utf8");
       const err = Buffer.concat(errChunks).toString("utf8");
       if (code !== 0) {
+        // An expired `gcloud auth login` makes every call fail the same way: remember it (the UI shows a banner) and
+        // give callers a short message instead of kubectl's wall of text. Any other outcome means the login works.
+        if (noteGcloudAuthFailure(err) || noteGcloudAuthFailure(out)) {
+          reject(new GcloudAuthError());
+          return;
+        }
+        clearGcloudAuth();
         reject(new Error(err.trim() || out.trim() || `kubectl exited ${code}`));
       } else {
+        clearGcloudAuth();
         resolve(out);
       }
     });
@@ -382,6 +397,9 @@ async function pollOnce() {
       : String(e.message || e);
   }
 
+  // Four failed calls would repeat the same sentence four times.
+  if (lastPollError && lastPollError.includes(GCLOUD_AUTH_MESSAGE)) lastPollError = GCLOUD_AUTH_MESSAGE;
+
   lastPollAt = t;
 }
 
@@ -513,7 +531,15 @@ app.get("/api/health", (_req, res) => {
     lastPollError,
     activeNamespace,
     pollMs: activePollMs,
+    /** `expired: true` while kubectl is failing because the `gcloud auth login` session has lapsed. */
+    gcloudAuth: gcloudAuthState(),
   });
+});
+
+/** "Check again" in the expired-login banner: poll right away instead of waiting for the next tick, then report. */
+app.post("/api/gcloud-auth/recheck", sameOrigin, async (_req, res) => {
+  await pollOnce();
+  res.json({ ...gcloudAuthState(), ok: !lastPollError, lastPollError });
 });
 
 /** Set kubectl poll interval (multiples of 5 seconds, minimum 5s). Body: `{ "pollMs": 15000 }` or `{ "pollSeconds": 15 }`. */

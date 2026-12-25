@@ -106,6 +106,16 @@
       </div>
     </header>
 
+    <section class="auth-banner card" id="gcloud-auth-banner" role="alert" hidden>
+      <span class="auth-banner-icon" aria-hidden="true">!</span>
+      <div class="auth-banner-body">
+        <p class="auth-banner-title">Authentication to Google Cloud Services has expired.</p>
+        <p class="auth-banner-text">Please re-authenticate using the <code>gcloud auth login</code> command on your terminal!</p>
+        <p class="auth-banner-note muted" id="gcloud-auth-note">This message goes away on its own once kubectl can reach the cluster again.</p>
+      </div>
+      <button type="button" id="gcloud-auth-recheck" class="auth-banner-btn">Check again</button>
+    </section>
+
     <section class="controls card">
       <form id="ns-form" class="row ns-form-row">
         <label for="namespace">Namespace</label>

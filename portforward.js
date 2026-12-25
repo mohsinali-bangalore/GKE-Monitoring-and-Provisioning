@@ -17,6 +17,7 @@
 import { spawn } from "child_process";
 import crypto from "crypto";
 import { sameOrigin } from "./auth.js";
+import { noteGcloudAuthFailure } from "./gcloud-auth.js";
 
 const ENABLED = process.env.PORT_FORWARD_ENABLED !== "false";
 const MAX_FORWARDS = Math.max(1, Number(process.env.PORT_FORWARD_MAX) || 10);
@@ -114,6 +115,7 @@ function startForward({ namespace, service, servicePort, localPort, user }) {
     });
     child.on("close", (code) => {
       forwards.delete(f.id); // the forward ended (stopped, pod restarted, connection lost): it is no longer usable
+      if (code !== 0) noteGcloudAuthFailure(err); // expired `gcloud auth login`: the dashboard shows a banner
       done(reject, new Error(err.trim() || `kubectl port-forward exited with code ${code}`));
     });
   });

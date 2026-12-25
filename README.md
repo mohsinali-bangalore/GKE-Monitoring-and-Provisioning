@@ -392,7 +392,8 @@ Kubernetes API (via your kubeconfig)
 | `POST` | `/api/auth/logout` | End the session |
 | `GET` | `/api/profile` | Signed-in user's profile: `{ username, layout, settings, savedAt }` (`null` until saved) |
 | `PUT` | `/api/profile` | Save the profile: `{ "layout": { "order": [...], "collapsed": [...], "hidden": [...] }, "settings": { "namespace": "…", "pollSeconds": 15, "range": "15m" } }` |
-| `GET` | `/api/health` | Poll status, active namespace |
+| `GET` | `/api/health` | Poll status, active namespace, `gcloudAuth: { expired, since, lastSeen, message }` |
+| `POST` | `/api/gcloud-auth/recheck` | Poll now and return `{ expired, ok, lastPollError, … }` (used by the expired-login banner's **Check again**) |
 | `GET` | `/api/namespaces` | List namespace names |
 | `POST` | `/api/namespace` | Set active namespace (`{ "namespace": "…" }`) |
 | `POST` | `/api/poll-interval` | Set poll interval (`{ "pollSeconds": 15 }` or `{ "pollMs": 15000 }`) |
@@ -441,6 +442,7 @@ Static assets are served from `public/`.
 
 | Problem | What to check |
 |---------|----------------|
+| Red banner "Authentication to Google Cloud Services has expired" | Your `gcloud` login lapsed (for example a policy that requires `gcloud auth login` every 12 hours). Run `gcloud auth login` in a terminal; the banner disappears by itself on the next poll, or press **Check again**. See *Expired Google Cloud login* below |
 | `Poll error` / empty charts | `kubectl top nodes` and `metrics-server` in `kube-system` |
 | Namespace dropdown empty | `kubectl get namespaces` and RBAC `list namespaces` |
 | No pod rows | Wrong namespace; wait for next poll after **Apply** |
@@ -448,6 +450,16 @@ Static assets are served from `public/`.
 | Log stream: “maximum allowed concurrency is 5” | Use single container or raise `KUBECTL_LOGS_MAX_REQUESTS_ALL` for **All containers** |
 | Charts empty after restart | Expected—history is in-memory only |
 | Wrong cluster | `kubectl config current-context` before starting the server |
+
+### Expired Google Cloud login
+
+GKE kubeconfigs get their token from `gke-gcloud-auth-plugin`, which asks `gcloud`. When the `gcloud` login has expired (`Reauthentication failed. cannot prompt during non-interactive execution. Please run: $ gcloud auth login`), every `kubectl` / `helm` call the server makes fails, and the server cannot sign in for you (it needs a browser on your terminal). Instead the dashboard recognises that failure and shows a red banner under the header:
+
+> Authentication to Google Cloud Services has expired. Please re-authenticate using the `gcloud auth login` command on your terminal!
+
+- Run `gcloud auth login` in any terminal on the machine running the server. No restart is needed: the banner disappears on its own after the next successful poll, or immediately when you press **Check again** (which polls right away).
+- The status dot and `Poll error` text show that one sentence instead of `kubectl`'s repeated stack of messages, and API errors (namespace list, pod describe, ...) carry the same short message.
+- Detected from `kubectl` (polling, panels), `helm`/`kubectl` in the provisioning jobs, the RabbitMQ panel and port-forward. A missing `gke-gcloud-auth-plugin` or an RBAC error is *not* reported as an expired login. `/api/health` carries `gcloudAuth: { expired, since, lastSeen, message }`, and `POST /api/gcloud-auth/recheck` runs a poll and returns the same.
 
 ---
 
