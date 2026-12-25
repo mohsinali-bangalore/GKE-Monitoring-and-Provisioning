@@ -1,7 +1,10 @@
 /**
  * "Provision Xray" dialog: install JFrog Xray (Helm) into a namespace that already runs Artifactory.
  * Talks to /api/provision/xray/*; on success dispatches `provision:done` ({ detail: { namespace } }).
+ * The job runs on the server, so the dialog can be minimised to the corner tray while it runs (and is picked up
+ * again after a page reload).
  */
+import { hideTrayItem, jobProgressText, showTrayItem } from "/job-tray.js";
 
 const NS_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:[.-][0-9A-Za-z][0-9A-Za-z.-]*)?$/;
@@ -87,6 +90,7 @@ const els = {
   error: $("xray-error"),
   closeBtn: $("xray-close-btn"),
   closeX: $("xray-close-x"),
+  minimise: $("xray-minimise"),
 };
 
 /** Latest preflight result for the namespace currently typed (null = unknown / loading / invalid). */
@@ -96,6 +100,14 @@ let preflightSeq = 0;
 let preflightAbort = null;
 let pollTimer = null;
 let running = false;
+/** The job this dialog is following (kept while minimised, so reopening shows it instead of a fresh form). */
+let jobId = null;
+/** @type {any} Latest poll result for that job. */
+let lastJob = null;
+let minimised = false;
+const TRAY_KEY = "xray";
+const TRAY_TITLE = "Provisioning Xray";
+const JOB_STORE_KEY = "gke.provisionJob.xray";
 /** Values from /api/provision/xray/config (database names, release name, …). */
 let cfg = null;
 
@@ -544,17 +556,76 @@ function stopPolling() {
   pollTimer = null;
 }
 
+function syncMinimise(job) {
+  els.minimise.hidden = !running;
+  els.closeBtn.textContent = running ? "Minimise" : "Close";
+  els.closeX.title = running ? "Minimise — provisioning keeps running" : "";
+  if (!minimised || !job) return;
+  showTrayItem(TRAY_KEY, {
+    title: job.status === "running" ? TRAY_TITLE : job.status === "succeeded" ? "Xray provisioned" : "Xray provisioning failed",
+    text: jobProgressText(job),
+    status: job.status,
+    onRestore: restoreDialog,
+    onDismiss: forgetJob,
+  });
+}
+
+function minimiseDialog() {
+  minimised = true;
+  els.backdrop.hidden = true;
+  syncMinimise(lastJob || { status: "running", namespace: els.ns.value.trim(), steps: [] });
+}
+
+function restoreDialog() {
+  minimised = false;
+  hideTrayItem(TRAY_KEY);
+  els.backdrop.hidden = false;
+  els.log.scrollTop = els.log.scrollHeight;
+}
+
+/** Stop following the job (dialog closed or tray item dismissed after it finished). */
+function forgetJob() {
+  stopPolling();
+  jobId = null;
+  lastJob = null;
+  minimised = false;
+  hideTrayItem(TRAY_KEY);
+  try {
+    localStorage.removeItem(JOB_STORE_KEY);
+  } catch {
+    /* storage is optional */
+  }
+}
+
 async function pollJob(id, namespace) {
   try {
     const r = await fetch(`/api/provision/jobs/${encodeURIComponent(id)}`);
     const job = await r.json();
+    if (r.status === 404) {
+      // The server was restarted (jobs are kept in memory): nothing left to follow.
+      running = false;
+      forgetJob();
+      showError("The provisioning job is no longer known to the server (it was restarted). Check the namespace for its state.");
+      syncForm();
+      syncMinimise(null);
+      return;
+    }
     if (!r.ok) throw new Error(job.error || r.statusText);
+    if (id !== jobId) return;
+    lastJob = job;
     renderJob(job);
     if (job.status === "running") {
+      syncMinimise(job);
       pollTimer = setTimeout(() => pollJob(id, namespace), 1500);
       return;
     }
     running = false;
+    try {
+      localStorage.removeItem(JOB_STORE_KEY);
+    } catch {
+      /* storage is optional */
+    }
+    syncMinimise(job);
     if (job.status === "succeeded") {
       showError("");
       document.dispatchEvent(new CustomEvent("provision:done", { detail: { namespace } }));
@@ -565,8 +636,8 @@ async function pollJob(id, namespace) {
     }
     runPreflight();
   } catch (e) {
-    // Transient network error: keep polling unless the dialog was closed.
-    if (running && !els.backdrop.hidden) {
+    // Transient network error: keep polling (also while minimised) unless the dialog was closed.
+    if (running && id === jobId) {
       pollTimer = setTimeout(() => pollJob(id, namespace), 3000);
     }
     showError(String(e.message || e));
@@ -624,8 +695,10 @@ async function submit(ev) {
   if (els.submit.disabled) return;
   showError("");
   const namespace = els.ns.value.trim();
+  forgetJob();
   running = true;
   syncForm();
+  syncMinimise(null);
   els.submit.disabled = true;
 
   try {
@@ -663,11 +736,19 @@ async function submit(ev) {
     els.steps.hidden = false;
     els.log.hidden = false;
     els.log.textContent = "Started…";
+    jobId = j.id;
+    try {
+      localStorage.setItem(JOB_STORE_KEY, JSON.stringify({ id: j.id, namespace }));
+    } catch {
+      /* storage is optional */
+    }
     pollJob(j.id, namespace);
   } catch (e) {
     running = false;
     showError(String(e.message || e));
     syncForm();
+    syncMinimise(null);
+    if (minimised) restoreDialog(); // minimised before the server answered: show why it did not start
   }
 }
 
@@ -764,9 +845,14 @@ els.form?.addEventListener("input", markDirty);
 els.form?.addEventListener("change", markDirty);
 
 function openDialog() {
+  // A job that is running (or finished while minimised) is shown again rather than replaced by a fresh form.
+  if (running || jobId) {
+    restoreDialog();
+    return;
+  }
   running = false;
   formDirty = false;
-  stopPolling();
+  forgetJob();
   clearTimeout(preflightTimer);
   preflightAbort?.abort();
   target = null;
@@ -781,6 +867,7 @@ function openDialog() {
   els.steps.replaceChildren();
   els.log.textContent = "";
   els.submit.textContent = "Provision Xray";
+  syncMinimise(null);
   els.dbPassword.type = "password";
   els.valkeyPassword.type = "password";
   setText(els.nsStatus, "");
@@ -794,19 +881,71 @@ function openDialog() {
   els.ns.focus();
 }
 
+/** While a job runs, closing only minimises: the job keeps running on the server and stays in the tray. */
 function closeDialog() {
-  stopPolling();
+  if (running) {
+    minimiseDialog();
+    return;
+  }
+  forgetJob();
   els.backdrop.hidden = true;
+}
+
+/** After a page reload, pick up a job this browser started that is still running (or finished meanwhile). */
+async function resumeStoredJob() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(JOB_STORE_KEY) || "null");
+  } catch {
+    /* storage is optional */
+  }
+  if (!saved?.id) return;
+  try {
+    const r = await fetch(`/api/provision/jobs/${encodeURIComponent(saved.id)}`);
+    if (!r.ok) throw new Error("gone");
+    const job = await r.json();
+    if (jobId || running) return; // the user started something in the meantime
+    els.ns.value = job.namespace || saved.namespace || "";
+    if (job.version) els.version.value = job.version;
+    jobId = saved.id;
+    lastJob = job;
+    running = job.status === "running";
+    minimised = true;
+    renderJob(job);
+    syncForm();
+    syncMinimise(job);
+    if (running) pollJob(saved.id, job.namespace);
+    else {
+      try {
+        localStorage.removeItem(JOB_STORE_KEY);
+      } catch {
+        /* storage is optional */
+      }
+      if (job.status === "failed") showError(job.error || "Provisioning failed");
+      els.submit.textContent = job.status === "failed" ? "Retry" : "Provision Xray";
+      runPreflight();
+    }
+  } catch {
+    try {
+      localStorage.removeItem(JOB_STORE_KEY);
+    } catch {
+      /* storage is optional */
+    }
+  }
 }
 
 els.openBtn?.addEventListener("click", openDialog);
 els.closeBtn?.addEventListener("click", closeDialog);
 els.closeX?.addEventListener("click", closeDialog);
+els.minimise?.addEventListener("click", minimiseDialog);
 els.backdrop?.addEventListener("click", (e) => {
   if (e.target === els.backdrop && !running && !formDirty) closeDialog();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !els.backdrop.hidden && !running) closeDialog();
+  if (e.key === "Escape" && !els.backdrop.hidden) {
+    if (running) minimiseDialog();
+    else closeDialog();
+  }
 });
 
 els.ns?.addEventListener("input", () => {
@@ -887,3 +1026,4 @@ els.chartPass?.addEventListener("input", syncForm);
 els.form?.addEventListener("submit", submit);
 
 loadConfig();
+resumeStoredJob();

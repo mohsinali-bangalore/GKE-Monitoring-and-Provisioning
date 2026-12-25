@@ -66,6 +66,8 @@ npm run stop         # stop it
 npm run restart      # stop, then start
 ```
 
+To get short shell commands for these, run `./setup-aliases.zsh` once: it adds `startGke`, `stopGke`, `restartGke` and `statusGke` to your `~/.zshrc` (as one marked block, so re-running updates it instead of duplicating; a backup is saved first, and `./setup-aliases.zsh --uninstall` removes them). Open a new terminal afterwards.
+
 Output goes to `logs/server.log` and the pid to `logs/server.pid` (both git-ignored). Starting again while it is already running does nothing. If the port is already taken (for example by a server started with `npm start` in another terminal), `start:bg` refuses to start and says which port is busy. It only reports success once the server answers on its port. `PORT` and the other environment variables work the same way, e.g. `PORT=8080 npm run start:bg`.
 
 Development with auto-restart on file changes:
@@ -209,6 +211,10 @@ For logs:
 
 - Choose one container from the dropdown (grouped: main / init / ephemeral), or check **All containers**.
 - Large pods (e.g. JFrog) may need a higher `KUBECTL_LOGS_MAX_REQUESTS_ALL` when following all containers.
+
+### Minimising a running provisioning
+
+Provisioning (Artifactory or Xray) runs on the server, so you don't have to keep its dialog open. While a job runs, the dialog shows a **–** (Minimise) button, and **×**, **Esc** and the footer button (labelled **Minimise** while running) all minimise instead of closing. The dialog moves to a chip in the bottom-right corner that shows the current step (for example `mdmohsina · step 5/7 · Install Artifactory …`). Click the chip, or choose the same service again under **Provision JFrog Services…**, to bring the dialog back with its full steps and log. When the job finishes the chip turns into ✓ *provisioned* or ✗ *failed*; click it to see the result, or dismiss it with **×**. If you reload the page while a job is running, the chip comes back (the job id is kept in the browser's local storage); jobs are kept in the server's memory, so after a server restart the chip is dropped.
 
 ### Provision Artifactory
 

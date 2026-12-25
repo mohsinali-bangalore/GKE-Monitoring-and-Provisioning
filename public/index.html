@@ -473,7 +473,10 @@
       <div class="kubectl-modal-dialog card kubectl-modal-wide" role="dialog" aria-modal="true" aria-labelledby="provision-modal-title">
         <div class="kubectl-modal-toolbar">
           <h2 id="provision-modal-title" class="kubectl-modal-title">Provision JFrog Artifactory</h2>
-          <button type="button" class="kubectl-modal-close" id="provision-close-x" aria-label="Close">×</button>
+          <div class="kubectl-modal-toolbar-actions">
+            <button type="button" class="kubectl-modal-close modal-minimise" id="provision-minimise" aria-label="Minimise" title="Minimise — provisioning keeps running" hidden>–</button>
+            <button type="button" class="kubectl-modal-close" id="provision-close-x" aria-label="Close">×</button>
+          </div>
         </div>
 
         <p id="provision-context" class="provision-context muted">Cluster context: …</p>
@@ -696,7 +699,10 @@ database:
       <div class="kubectl-modal-dialog card kubectl-modal-wide" role="dialog" aria-modal="true" aria-labelledby="xray-modal-title">
         <div class="kubectl-modal-toolbar">
           <h2 id="xray-modal-title" class="kubectl-modal-title">Provision JFrog Xray</h2>
-          <button type="button" class="kubectl-modal-close" id="xray-close-x" aria-label="Close">×</button>
+          <div class="kubectl-modal-toolbar-actions">
+            <button type="button" class="kubectl-modal-close modal-minimise" id="xray-minimise" aria-label="Minimise" title="Minimise — provisioning keeps running" hidden>–</button>
+            <button type="button" class="kubectl-modal-close" id="xray-close-x" aria-label="Close">×</button>
+          </div>
         </div>
 
         <p id="xray-context" class="provision-context muted">Cluster context: …</p>
